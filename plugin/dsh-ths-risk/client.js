@@ -110,9 +110,10 @@ window.__ModuleLoader__.load({
       const [isErr, setIsErr] = React.useState(false)
       const [busy, setBusy] = React.useState(false)
       const [path, setPath] = React.useState('')
+      const [tokenSet, setTokenSet] = React.useState(false)
 
       const load = () => {
-        fetch(B + '/risk', { cache: 'no-store' })
+        fetch(B + '/risk', { cache: 'no-store', headers: { 'x-ths-risk': '1' } })
           .then((r) => r.json())
           .then((j) => {
             if (!j.ok) {
@@ -122,6 +123,11 @@ window.__ModuleLoader__.load({
             }
             setRisk(j.risk)
             setPath(j.path || '')
+            setTokenSet(!!j.tokenSet)
+            if (j.parseError) {
+              setIsErr(true)
+              setMsg('⚠ risk.json 现在是坏的（解析不了）。保存会先备份原文件，再按默认值重建。')
+            }
             if (j.exists === false) {
               setIsErr(false)
               setMsg('没找到 risk.json，保存会在下面这个路径新建一份：' + (j.path || ''))
@@ -144,10 +150,13 @@ window.__ModuleLoader__.load({
       const save = () => {
         setBusy(true)
         setMsg('')
+        // 口令不回显（GET 不返回 token）。输入框留空 = 不改动；只有真填了才覆盖。
+        const body = Object.assign({}, risk)
+        if (!body.token) delete body.token
         fetch(B + '/risk', {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(risk),
+          headers: { 'content-type': 'application/json', 'x-ths-risk': '1' },
+          body: JSON.stringify(body),
         })
           .then((r) => r.json())
           .then((j) => {
@@ -284,7 +293,7 @@ window.__ModuleLoader__.load({
           style: Object.assign({}, S.inp, { width: 240 }),
           type: 'text',
           value: risk.token || '',
-          placeholder: '（空）',
+          placeholder: tokenSet ? '已设置（不回显；留空 = 不改动）' : '（空）',
           onChange: (e) => set('token', e.target.value),
         }),
 

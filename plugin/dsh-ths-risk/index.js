@@ -97,6 +97,9 @@ const TYPES = {
 
 function coerce(input, base) {
   const out = { ...base }
+  // 文件解析成功但形状不对（null / 字符串 / 数组）时不能往下走：
+  // `k in input` 对 null 会抛 TypeError，那就绕过 parseError 又锁死了。
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return out
   for (const [k, t] of Object.entries(TYPES)) {
     if (!(k in input)) continue
     const v = input[k]
@@ -168,7 +171,7 @@ function isLoopback(req) {
 //
 // 唯一能区分"本机浏览器"和"远方经由隧道"的，是 **Host**：
 // 本机打开设置页 → Host 必然是 127.0.0.1:端口；走隧道 → Host 是域名。
-const LOCAL_HOST_RE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i
+const LOCAL_HOST_RE = /^(127\.0\.0\.1\.?|localhost|\[::1\]|\[::ffff:127\.0\.0\.1\])(:\d+)?$/i
 const GUARD_HEADER = 'x-ths-risk'
 
 function isAllowed(req) {
@@ -242,7 +245,10 @@ export function apply(ctx) {
     if (!isAllowed(req)) return send(res, 403, { ok: false, error: '拒绝：只允许本机同源页面' })
     if (req.method === 'GET') {
       const { risk, path, exists, parseError } = await readRisk()
-      return send(res, 200, { ok: true, path, exists, parseError, risk })
+      // **不回显 token**：能拿到这个响应的人本来就能改一切，再把口令明文送回去
+      // 等于让「切 auto 要口令」这道门对浏览器完全失效。
+      const { token, ...safe } = risk
+      return send(res, 200, { ok: true, path, exists, parseError, tokenSet: Boolean(token), risk: safe })
     }
     if (req.method === 'POST') {
       // 写操作额外要求 JSON content-type：跨站"简单请求"发不了这个类型
@@ -255,6 +261,11 @@ export function apply(ctx) {
         // 「变紧的方向花力气，变松的方向不设门槛」：
         // 从 readonly 切到 auto 是最危险的一次点击，如果已经设了口令，就必须带着口令来。
         const current = await readRisk()
+        // 「清空口令」也是变松：先 POST {token:''} 清掉、再 POST {mode:'auto'} 就绕过口令了。
+        // 页面留空是**不发送** token 字段，所以这里收到显式空串就是"想清空"——直接拒。
+        if (current.risk.token && body && Object.prototype.hasOwnProperty.call(body, 'token') && String(body.token) === '') {
+          return send(res, 403, { ok: false, error: '不能通过接口清空口令（那等于放开闸门）；要清空请直接改 risk.json' })
+        }
         if (body && body.mode === 'auto' && current.risk.mode !== 'auto') {
           const token = String(current.risk.token || '')
           if (token && String(body.token || '') !== token) {
