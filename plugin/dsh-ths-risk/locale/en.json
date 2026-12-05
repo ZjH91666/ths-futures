@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Fish plays futures",
+    "description": "Control the THS Futures order gate from DSH settings: master switch, lot limits, margin cap, contract allowlist, trading hours, token. Edits the same risk.json that risk.ps1 reads.",
+    "detail": "README.md"
+  }
+}

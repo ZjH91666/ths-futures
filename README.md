@@ -80,6 +80,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1 -Json
 - 不读自选表行情行、K 线、五档（整块位图，UIA 零节点）。
 - 不做技术分析、不给交易建议。
 
+## 可选：DSH 设置面板（`plugin/dsh-ths-risk`）
+
+一个 DSH 插件，在设置里加一页「鱼鱼玩期货」，编辑 `risk.json`——下单脚本启动时读的那份闸门配置。
+
+**它没有唤醒功能。** 不设定时器、不监听事件、**不会主动叫醒任何会话**，也不会自己盯盘或到点跑脚本。
+你打开设置页它才渲染，点保存才写文件。想要「自动看盘 / 自动下单」，得**自己挂 DSH 的定时任务**让 agent 到点醒来跑脚本——插件只管配置，不管调度。
+
+**本仓库不含下单脚本**（`act.ps1` / `stop.ps1` 没开源），所以这个面板对纯只读用法没有作用。它是留给「自己有下单脚本、想给脚本加一道闸门」的人的：只要你的脚本读同一份 `risk.json` 并按字段拒绝，面板就能用。
+
+装法：
+
+```
+plugin_manager install_bundle target=<本仓库>\plugin\dsh-ths-risk
+```
+
+详见 [plugin/dsh-ths-risk/README.md](plugin/dsh-ths-risk/README.md)。
+
 ## 前提
 
 - Windows + 同花顺期货通已启动并登录

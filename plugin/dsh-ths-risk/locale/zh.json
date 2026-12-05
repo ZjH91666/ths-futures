@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "鱼鱼玩期货",
+    "description": "在 DSH 设置里控制同花顺期货通的下单闸门：开关、手数上限、持仓上限、保证金比例、合约白名单、时段、口令。改的就是 risk.ps1 读的那份 risk.json。",
+    "detail": "README.md"
+  }
+}
