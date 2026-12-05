@@ -203,9 +203,17 @@ Out-Line ('COUNT {0}' -f $list.Count)
 foreach ($w in $script:warns) { Out-Line ('WARN {0}' -f $w) }
 
 if ($Csv -and $list.Count -gt 0) {
-    $out = Join-Path $PSScriptRoot ('deals-{0}.csv' -f (Get-Date).ToString('yyyyMMdd-HHmmss'))
-    $list | Export-Csv -LiteralPath $out -NoTypeInformation -Encoding UTF8
-    Out-Line ('SAVED {0}' -f $out)
+    # 存档也写到用户数据目录，不写脚本目录（装进只读位置时写脚本目录会失败）
+    $outDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'ths-futures' } else { $PSScriptRoot }
+    try {
+        if (-not (Test-Path -LiteralPath $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
+        $out = Join-Path $outDir ('deals-{0}.csv' -f (Get-Date).ToString('yyyyMMdd-HHmmss'))
+        $list | Export-Csv -LiteralPath $out -NoTypeInformation -Encoding UTF8
+        Out-Line ('SAVED {0}' -f $out)
+    } catch {
+        $script:warns += ('save_failed: ' + $_.Exception.Message)
+        Out-Line ('WARN save_failed: {0}' -f $_.Exception.Message)
+    }
 }
 
 Emit-Result $list $summary $true ''

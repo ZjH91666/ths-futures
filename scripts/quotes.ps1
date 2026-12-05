@@ -20,10 +20,24 @@ param(
     [ValidateSet('auto','sina','eastmoney')]
     [string]$Source = 'auto',
     [switch]$NoRoll,
-    [int]$RollMonths = 6
+    [int]$RollMonths = 6,
+    [switch]$Json,
+    [string]$OutDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
+
+# 行情档案默认写到用户数据目录，不写进脚本目录：
+# 装进 Program Files 之类只读位置时，写脚本目录会直接失败。
+if (-not $OutDir) {
+    if ($env:LOCALAPPDATA) { $OutDir = Join-Path $env:LOCALAPPDATA 'ths-futures' }
+    else { $OutDir = Join-Path $PSScriptRoot 'data' }
+}
+
+$script:warns = @()
+$script:missing = @()
+
+function W($text) { if (-not $Json) { $text } }
 
 $default = @('AU2702', 'RU2701', 'M2701', 'TA2701', 'I2701', 'RB2701',
              'AG2702', 'MA2701', 'JM2701', 'FG2701', 'EG2701', 'SA2701')
@@ -181,7 +195,7 @@ foreach ($c in $Codes) {
 }
 
 if ($rows.Count -eq 0) {
-    'ERR:NO_DATA  所有源都没取到'
+    W 'ERR:NO_DATA  所有源都没取到'
     $errs | ForEach-Object { '  ' + $_ }
     exit 1
 }
@@ -208,15 +222,15 @@ if ($rollEnabled) {
             Code = $c; Main = $best.Code; Oi = [int]$best.Oi; MyOi = [int]$curOi; Ts = $now.ToString('yyyy-MM-dd HH:mm:ss')
         }
         if ($best.Code -ne $c) {
-            'ROLL {0} -> {1}   主力已换月  OI {2} -> {3}  (自选里这个不是主力，成交可能清淡)' -f $c, $best.Code, [int]$curOi, [int]$best.Oi
+            W ('ROLL {0} -> {1}   主力已换月  OI {2} -> {3}  (自选里这个不是主力，成交可能清淡)' -f $c, $best.Code, [int]$curOi, [int]$best.Oi)
         } else {
-            'MAIN {0} OI={1}   (自选即主力)' -f $c, [int]$best.Oi
+            W ('MAIN {0} OI={1}   (自选即主力)' -f $c, [int]$best.Oi)
         }
     }
     if ($mainRows.Count -gt 0) {
         $mainCsv = Join-Path $PSScriptRoot 'main.csv'
         $mainRows | Export-Csv -LiteralPath $mainCsv -NoTypeInformation -Encoding UTF8
-        'MAIN_SAVED {0}' -f $mainCsv
+        W ('MAIN_SAVED {0}' -f $mainCsv)
     }
 }
 
@@ -231,44 +245,53 @@ foreach ($x in $rows) {
 }
 
 # ---------- 输出 ----------
-'CODE     NAME          LAST        CHG%      BID          ASK          AVG         OI           TIME       SRC'
+W 'CODE     NAME          LAST        CHG%      BID          ASK          AVG         OI           TIME       SRC'
 foreach ($x in $rows) {
-    '{0,-8} {1,-12} {2,-11} {3,7}  {4,-12} {5,-12} {6,-11} {7,-12} {8,-10} {9}' -f `
-        $x.Code, $x.Name, $x.Last, $x.Chg, $x.Bid, $x.Ask, $x.Avg, $x.OI, $x.Time, $x.Src
+    W (('{0,-8} {1,-12} {2,-11} {3,7}  {4,-12} {5,-12} {6,-11} {7,-12} {8,-10} {9}' -f `
+        $x.Code, $x.Name, $x.Last, $x.Chg, $x.Bid, $x.Ask, $x.Avg, $x.OI, $x.Time, $x.Src))
 }
 
 $srcStat = ($rows | Group-Object Src | ForEach-Object { '{0}={1}' -f $_.Name, $_.Count }) -join ' '
-'SRC {0}  ({1} 条)  now={2}  trading={3}' -f $srcStat, $rows.Count, $now.ToString('HH:mm:ss'), $trading
+W ('SRC {0}  ({1} 条)  now={2}  trading={3}' -f $srcStat, $rows.Count, $now.ToString('HH:mm:ss'), $trading)
+
+# ---------- 过期判定：不只看时钟，也看数据自己怎么说 ----------
+# 如果每个合约的最新 tick 都停在**同一个时刻**，那不是个别合约延迟，是「整批停推」——
+# 收盘了，或者数据源挂了。这两种都不该报成逐条 STALE。
+$uniqTimes = @($rows | Where-Object { $null -ne $_.QTime } | ForEach-Object { $_.QTime.ToString('yyyy-MM-dd HH:mm') } | Sort-Object -Unique)
+$batchStalled = ($uniqTimes.Count -eq 1 -and $rows.Count -gt 1)
 
 if ($stale.Count -gt 0) {
-    'STALE 行情过期: ' + ($stale -join ', ')
+    W ('STALE 行情过期: ' + ($stale -join ', '))
 } else {
     $ages = $rows | Where-Object { $null -ne $_.QTime } | ForEach-Object { [int]$_.AgeSec } | Sort-Object
     if ($ages.Count -gt 0) {
         if (-not $trading) {
             # 非交易时段数据本来就停在上一场收盘，说 "FRESH" 是误导
-            'NOTRADING 非交易时段，不判过期（最新一条 {0}s 前，即上一场收盘）' -f $ages[-1]
+            W ('NOTRADING 非交易时段，不判过期（最新一条 {0}s 前，即上一场收盘）' -f $ages[-1])
+        } elseif ($batchStalled -and $ages[-1] -gt 600) {
+            W ('STALLED 全部 {0} 个合约都停在 {1}（整批停推：不是收盘就是数据源断了，别当成实时价）' -f $rows.Count, $rows[0].QTime.ToString('HH:mm'))
+            $script:warns += '整批停推（所有合约同一时刻，且已超过 10 分钟）'
         } else {
-            'FRESH max_age={0}s (阈值 {1}s)' -f $ages[-1], $MaxAgeSec
+            W ('FRESH max_age={0}s (阈值 {1}s)' -f $ages[-1], $MaxAgeSec)
         }
     }
 }
 
-'RULE 本数据只用于看方向；填价/判成交请以 app 盘口为准'
+W 'RULE 本数据只用于看方向；填价/判成交请以 app 盘口为准'
 
 $sinaN = @($rows | Where-Object { $_.Src -eq 'sina' }).Count
 if ($sinaN -eq 0) {
-    'DEGRADED 新浪全挂，现在只有东财（无 BID/ASK/OI）—— 可以看方向，禁止下单'
+    W 'DEGRADED 新浪全挂，现在只有东财（无 BID/ASK/OI）—— 可以看方向，禁止下单'
 } elseif ($sinaN -lt $rows.Count) {
-    'DEGRADED {0} 条降级到东财，无盘口' -f ($rows.Count - $sinaN)
+    W ('DEGRADED {0} 条降级到东财，无盘口' -f ($rows.Count - $sinaN))
 }
 
 # ---------- 落盘 ----------
+$savedPath = ''
 if (-not $NoSave) {
     try {
-        $dataDir = Join-Path $PSScriptRoot 'data'
-        if (-not (Test-Path $dataDir)) { New-Item -ItemType Directory -Path $dataDir | Out-Null }
-        $csv = Join-Path $dataDir ("quotes-{0}.csv" -f $now.ToString('yyyyMMdd'))
+        if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
+        $csv = Join-Path $OutDir ("quotes-{0}.csv" -f $now.ToString('yyyyMMdd'))
         $objs = $rows | ForEach-Object {
             [pscustomobject]@{
                 ts = $now.ToString('yyyy-MM-dd HH:mm:ss')
@@ -279,8 +302,47 @@ if (-not $NoSave) {
             }
         }
         $objs | Export-Csv -LiteralPath $csv -Append -NoTypeInformation -Encoding UTF8
-        'SAVED {0}' -f $csv
+        $savedPath = $csv
+        W ('SAVED {0}' -f $csv)
     } catch {
-        'WARN save_failed: {0}' -f $_.Exception.Message
+        $script:warns += ('save_failed: ' + $_.Exception.Message)
+        W ('WARN save_failed: {0}' -f $_.Exception.Message)
     }
+}
+
+# ---------- JSON 信封（跟 state / deals / position2 同一个形状）----------
+if ($Json) {
+    $payload = [pscustomobject]@{
+        ok    = $true
+        _meta = [pscustomobject][ordered]@{
+            ok             = $true
+            at             = $now.ToString('yyyy-MM-ddTHH:mm:sszzz')
+            source         = 'quotes:sina+eastmoney'
+            trading        = $trading
+            stale          = @($stale)
+            batchStalled   = $batchStalled
+            windowRestored = $false
+            warnings       = @($script:warns)
+            missing        = @($script:missing)
+        }
+        main   = @($mainRows)
+        quotes = @($rows | ForEach-Object {
+            [ordered]@{
+                contract  = $_.Code
+                name      = $_.Name
+                last      = $_.Last
+                chgPct    = $_.Chg
+                bid       = $_.Bid
+                ask       = $_.Ask
+                avg       = $_.Avg
+                oi        = $_.OI
+                quoteTime = $_.Time
+                source    = $_.Src
+                ageSec    = $_.AgeSec
+            }
+        })
+        saved  = $savedPath
+    }
+    ConvertTo-Json -InputObject $payload -Depth 6
+    exit 0
 }
