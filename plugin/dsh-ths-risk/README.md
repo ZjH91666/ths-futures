@@ -34,7 +34,15 @@
 | 允许时段 | 时段外拒绝真单 |
 | 口令 | 非空时脚本必须带 `-RiskToken` |
 
-默认读 `F:\同花顺\risk.json`，可用环境变量 `THS_RISK_FILE` 覆盖。
+默认按这个顺序找 `risk.json`，用第一个存在的：
+
+1. 环境变量 `THS_RISK_FILE`
+2. 插件包同目录 `<package>/risk.json`
+3. 仓库根 `<repo>/risk.json`（包在 `<repo>/plugin/dsh-ths-risk` 时）
+4. 用户主目录 `~/ths-futures/risk.json`
+5. 本机默认 `F:\同花顺\risk.json`
+
+都不存在时，页面会提示“没找到，保存会新建一份在这个路径”。
 
 ## 实现
 
