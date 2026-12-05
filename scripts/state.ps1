@@ -247,24 +247,33 @@ try {
         $data.panel = [ordered]@{ code = $code; lots = $lots; price = $price }
         Out-Line ('PANEL code={0} lots={1} price={2}' -f $code, $lots, $price)
 
-        # 合约名/规格：不再用固定像素偏移（+230 / +262），改成在「品种」标签下方按 Y 找前两段
-        $below = $texts | Where-Object {
-            $_.X -ge ($panel.Pin.X - 80) -and $_.X -le ($panel.Pin.X + 320) -and
-            ($_.Y - $panel.Pin.Y) -ge 120 -and ($_.Y - $panel.Pin.Y) -le 420
-        } | Sort-Object Y
-        if ($below.Count -gt 0 -and $below[0].Name -ne '') {
-            $data.contract = $below[0].Name
-            Out-Line ('CONTRACT {0}' -f $data.contract)
-        }
-        if ($below.Count -gt 1 -and $below[1].Name -ne '') {
-            $data.spec = $below[1].Name
+        # 合约名/规格：用**内容锚**，不靠像素带。
+        # 实测（150% DPI）：按钮里有 120x2 的空 Text 排在前面，按"带状区间 + 按 Y 取第一个"
+        # 会被空串占位、静默跳过；而规格行「*沪金 每手1000克 保证金…」是稳定的文本特征。
+        $specText = $texts | Where-Object { $_.Name -match '每手.*保证金' } | Select-Object -First 1
+        if ($specText) {
+            $data.spec = $specText.Name
             Out-Line ('SPEC {0}' -f $data.spec)
+            # 合约名 = 规格正上方、X 对齐的最近一行
+            # 注意 @()：单元素管道结果会被展开成标量，标量的 .Count 是 $null，
+            # 直接写 `if ($cand.Count -gt 0)` 会永远为假（这个坑真踩到了）
+            $cand = @($texts | Where-Object {
+                    $_.Name -ne '' -and $_.Name -notmatch '^≤' -and $_.Name -ne '品种' -and
+                    [math]::Abs($_.X - $specText.X) -le 8 -and
+                    ($specText.Y - $_.Y) -gt 0 -and ($specText.Y - $_.Y) -le 75
+                } | Sort-Object { $specText.Y - $_.Y })
+            if ($cand.Count -gt 0) {
+                $data.contract = $cand[0].Name
+                Out-Line ('CONTRACT {0}' -f $data.contract)
+            }
+        } else {
+            $script:missing += '规格行没匹配到「每手…保证金」，合约名也没拿到（面板结构可能变了）'
         }
 
         # 按钮先找出来，买价/卖价要靠它锚定
         $btnDefs = @(
             @{ Tag = 'buy';   Re = '^(买多|加多)$' },
-            @{ Tag = 'sell';  Re = '^(卖空|锁仓)$' },
+            @{ Tag = 'sell';  Re = '^(卖空|锁仓|加空)$' },
             @{ Tag = 'close'; Re = '^(平仓|平多|平空)$' }
         )
         $btns = @{}
