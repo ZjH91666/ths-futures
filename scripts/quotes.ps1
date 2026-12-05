@@ -88,17 +88,34 @@ function Test-TradingHours($now) {
     return $false
 }
 
-# 同品种向后推 N 个月（AU2702 -> AU2703..AU2708），用于找主力
+# 同品种向后/向前各推几个月（AU2702 -> AU2701..AU2708），用于找主力。
+# 郑商所的 3 位码（MA701 = 2027年1月）单独处理——以前这里只认 4 位，
+# 3 位码直接原样返回、换月检测整段静默失效。
 function Get-Variants($code, $months) {
-    if ($code -notmatch '^([A-Z]+)(\d{2})(\d{2})$') { return @($code) }
-    $p = $Matches[1]; $yy = [int]$Matches[2]; $mm = [int]$Matches[3]
-    $list = @($code)
-    for ($i = 1; $i -le $months; $i++) {
-        $m = $mm + $i; $y = $yy
-        while ($m -gt 12) { $m -= 12; $y++ }
-        $list += ('{0}{1:00}{2:00}' -f $p, $y, $m)
+    $list = @()
+    if ($code -match '^([A-Z]+)(\d{2})(\d{2})$') {
+        $p = $Matches[1]; $yy = [int]$Matches[2]; $mm = [int]$Matches[3]
+        for ($i = -2; $i -le $months; $i++) {
+            if ($i -eq 0) { continue }
+            $m = $mm + $i; $y = $yy
+            while ($m -gt 12) { $m -= 12; $y++ }
+            while ($m -lt 1) { $m += 12; $y-- }
+            $list += ('{0}{1:00}{2:00}' -f $p, $y, $m)
+        }
+        return @($code) + $list
     }
-    return $list
+    if ($code -match '^([A-Z]+)(\d)(\d{2})$') {
+        $p = $Matches[1]; $y = [int]$Matches[2]; $mm = [int]$Matches[3]
+        for ($i = -2; $i -le $months; $i++) {
+            if ($i -eq 0) { continue }
+            $m = $mm + $i; $yy = $y
+            while ($m -gt 12) { $m -= 12; $yy++ }
+            while ($m -lt 1) { $m += 12; $yy-- }
+            $list += ('{0}{1}{2:00}' -f $p, $yy, $m)
+        }
+        return @($code) + $list
+    }
+    return @($code)
 }
 
 # ---------- 源 1：新浪（批量，分批 30）----------
@@ -236,7 +253,14 @@ if ($rollEnabled) {
     foreach ($c in $Codes) {
         if ($c -notmatch '^([A-Z]+)\d') { continue }
         $p = $Matches[1]
-        $group = @($want | Where-Object { $_ -match ('^' + $p + '\d{4}$') -and $all.ContainsKey($_) })
+        # 郑商所 3 位写法：价格能取到（走东财），但新浪不认这种写法、拿不到持仓量，
+        # 换月检测必然会静默失效。与其让人以为算过了，不如直接说清楚。
+        if ($c -match '^[A-Z]+\d{3}$') {
+            $script:warns += ('{0} 是郑商所 3 位写法：价格能取，但查不到持仓量，换月检测对它无效——换成 4 位写法（如 MA2701）再跑' -f $c)
+            continue
+        }
+        # 3 位（郑商所）和 4 位合约都要能配对
+        $group = @($want | Where-Object { $_ -match ('^' + $p + '\d{3,4}$') -and $all.ContainsKey($_) })
         if ($group.Count -eq 0) { continue }
         $best = $null
         foreach ($g in $group) {
