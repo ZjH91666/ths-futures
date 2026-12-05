@@ -9,7 +9,7 @@
 // 安全：只接受本机回环地址。手机远程连过来的页面改不了闸门。
 
 import { existsSync } from 'node:fs'
-import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
+import { readFile, writeFile, rename, mkdir, copyFile, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
@@ -19,6 +19,34 @@ export const inject = ['webServer']
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const HOME = homedir()
+
+// 写操作串行化：单进程插件这就够了，不用锁文件。
+// 两个标签页同时点保存时，read→merge→write 交错会让后写的覆盖先写的。
+let chain = Promise.resolve()
+const serial = (fn) => (chain = chain.then(fn, fn))
+
+// 临时文件名不能只用 pid+毫秒：同一毫秒进来两次会撞同一个名字，
+// 两次 writeFile 写同一份、两次 rename，后一个就 ENOENT 了。
+let seq = 0
+
+// Windows 上 rename 到"已存在的目标"不是原子替换：目标正被别的进程读
+// （risk.ps1 每次启动都读一次这个文件）或被杀软扫描时会抛 EPERM。
+// 重试几次，还不行就退回复制+删除。
+async function renameWithRetry(from, to) {
+  for (let i = 0; i < 3; i++) {
+    try {
+      await rename(from, to)
+      return
+    } catch (error) {
+      if (i === 2) {
+        await copyFile(from, to)
+        await unlink(from)
+        return
+      }
+      await new Promise((r) => setTimeout(r, 50))
+    }
+  }
+}
 
 // risk.json 按这个顺序找：
 //   0. 环境变量 THS_RISK_FILE —— **显式指定，无条件用它**（哪怕还不存在：那是准备新建的路径）
@@ -106,9 +134,9 @@ async function writeRisk(patch) {
   const merged = { ...raw, ...next, updatedAt: new Date().toISOString().slice(0, 10) }
   const text = JSON.stringify(merged, null, 2) + '\n'
   await mkdir(dirname(path), { recursive: true })
-  const tmp = join(dirname(path), `.risk.json.${process.pid}.${Date.now()}.tmp`)
+  const tmp = join(dirname(path), `.risk.json.${process.pid}.${++seq}.tmp`)
   await writeFile(tmp, text, 'utf8')
-  await rename(tmp, path)
+  await renameWithRetry(tmp, path)
   return { raw: merged, risk: coerce(merged, DEFAULTS), path, exists: true }
 }
 
@@ -199,7 +227,7 @@ export function apply(ctx) {
       }
       try {
         const body = await readBody(req)
-        const { risk, path, exists } = await writeRisk(body)
+        const { risk, path, exists } = await serial(() => writeRisk(body))
         return send(res, 200, { ok: true, path, exists, risk })
       } catch (error) {
         return send(res, 400, { ok: false, error: String((error && error.message) || error) })
