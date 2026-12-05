@@ -171,15 +171,18 @@ Register-ScheduledTask -TaskName "ths-deals-archive" -Action $act `
 **绝不返回「空数组」冒充「没有持仓」。** 空数组会让 AI 顺着「我没仓位」往下推理，而真相可能是「我没看见」。
 这两种在对话里的后果完全不同。
 
-### 2. 每个结果带 `_meta`
+### 2. 每个结果带 `_meta`（成功失败同一个形状）
 
 ```json
 {
+  "ok": true,
   "_meta": {
-    "at": "2026-12-06T00:44:41+08:00",
+    "ok": true,
+    "at": "2026-12-06T01:08:06+08:00",
     "rows": 1,
-    "source": "uia:QryPositionControl",
     "columns": 19,
+    "pairing": "x-coord",
+    "source": "uia:QryPositionControl",
     "windowRestored": false,
     "warnings": []
   },
@@ -187,11 +190,19 @@ Register-ScheduledTask -TaskName "ths-deals-archive" -Action $act `
 }
 ```
 
-- `at` —— 数据是**几点的**。界面会滞后，十分钟前的持仓不等于现在
-- `rows` —— 读到几行，跟预期对不上就值得怀疑
-- `warnings` —— 窗口曾最小化、列数不对这一类
+失败时字段全在，只是值变 null：
 
-文本模式也会打一行 `POSITION rows=1 cols=19 at=2026-12-06T00:44:38+08:00`。
+```json
+{ "ok": false, "_meta": { "ok": false, "rows": null, "columns": null, "pairing": null,
+  "source": "uia:QryPositionControl", "warnings": ["NO_POSITION_GRID ..."] }, "rows": null }
+```
+
+- `at` —— 数据是**几点的**。界面会滞后，十分钟前的持仓不等于现在
+- `rows` —— 读到几行（失败是 `null`，不是 0）
+- `warnings` —— 窗口曾最小化、列名对不上、某行只读到半张表、表格横向滚动过
+- `-Json` 模式下 **stdout 只有那一个 JSON**，日志一律不进
+
+文本模式也会打一行 `POSITION rows=1 cols=19 at=...`。
 
 ### 3. 眼睛不该有手（幂等）
 

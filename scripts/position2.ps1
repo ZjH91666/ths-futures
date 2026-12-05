@@ -1,16 +1,17 @@
 ﻿# position2.ps1 —— 纯 UIA 直接读持仓表（不碰鼠标、不开对话框）
 #
 # 2026-12-06 发现：持仓表 QryPositionControl 的行**在 UIA 树里是 DataItem 节点**，
-# 单元格是 ControlType.Custom 且 Name 是显示文本。所以压根不需要
-# "右键 → 止损止盈 → 读对话框 → 取消" 那条路。
+# 每个单元格是「Custom 外框 + Text 值」，值就是 Text 的 Name。
+# 所以压根不需要 "右键 → 止损止盈 → 读对话框 → 取消" 那条路。
 #
 # 老的 position.ps1 保留：它能顺带拿到"最新价"（对话框里有），但每行要 3~5 秒且会动鼠标。
 # 这个版本毫秒级、完全不动鼠标，但**没有最新价**（要用最新价跑 quotes.ps1 或 position.ps1）。
 #
-# 输出约定（给 AI 用）：
-#   - 表在、0 行  → rows=0，exit 0      （"确实没有持仓"）
-#   - 找不到表/列头异常 → ok=false，rows=null，exit 1（"我没看见"，不是"没有"）
-#   - JSON 一律走同一个信封 { ok, _meta, rows }，失败时也带 _meta
+# 输出约定（给 AI 用，成败同一个信封）：
+#   { ok, _meta: { at, rows, columns, pairing, source, windowRestored, warnings }, rows }
+#   - 表在、0 行        → ok=true,  rows=0,  exit 0   （"确实没有持仓"）
+#   - 找不到表/列头异常  → ok=false, rows=null, exit 1（"我没看见"，不是"没有"）
+#   - -Json 模式下 stdout 只有那一个 JSON，别的日志都不许混进去
 #
 # 用法：
 #   powershell -File position2.ps1
@@ -35,8 +36,17 @@ if (-not ('ThsWin32' -as [type])) {
 $AE = [System.Windows.Automation.AutomationElement]
 $TS = [System.Windows.Automation.TreeScope]
 
+# 客户端当前版本的列顺序。加/换列就是这里对不上——比数个数准。
+$EXPECTED_COLUMNS = @(
+    '操作', '品种', '合约号', '多空', '总仓', '可用', '今仓', '今可用',
+    '开仓均价', '盈利价差', '逐笔浮盈', '浮盈比例', '价值', '保证金',
+    '资金占比', '持仓均价', '盯市浮盈', '交易类型', '投保'
+)
+
 $script:warns = @()
 $script:restored = $false
+
+function Now-At { (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz') }
 
 function Ok($r) {
     if ($null -eq $r) { return $false }
@@ -44,19 +54,30 @@ function Ok($r) {
     return ($r.Width -gt 0)
 }
 
+# 成功失败共用一个 _meta 形状，消费方不用写两套字段假设
+function New-Meta {
+    param($Columns, $Pairing, $RowCount, [bool]$Ok)
+    [pscustomobject]([ordered]@{
+            ok             = $Ok
+            at             = (Now-At)
+            rows           = $RowCount
+            columns        = $Columns
+            pairing        = $Pairing
+            source         = 'uia:QryPositionControl'
+            windowRestored = $script:restored
+            warnings       = @($script:warns)
+        })
+}
+
 function Emit-Fail([string]$code, [string]$msg) {
+    $script:warns += ($code + ' ' + $msg)
     if ($Json) {
         $p = [pscustomobject]@{
             ok    = $false
-            _meta = [pscustomobject]@{
-                at       = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
-                rows     = $null
-                source   = 'uia:QryPositionControl'
-                warnings = @(($code + ' ' + $msg))
-            }
+            _meta = New-Meta -Columns $null -Pairing $null -RowCount $null -Ok $false
             rows  = $null
         }
-        ConvertTo-Json -InputObject $p -Depth 5
+        ConvertTo-Json -InputObject $p -Depth 6
     } else {
         'ERR:{0} {1}' -f $code, $msg
     }
@@ -71,12 +92,24 @@ if ([ThsWin32.Native]::IsIconic($a.Handle)) {
     Start-Sleep -Milliseconds 900
     $script:restored = $true
     $script:warns += '窗口曾是最小化，已自动还原'
-    'WINDOW restored_from_minimized'
+    if (-not $Json) { 'WINDOW restored_from_minimized' }   # JSON 模式下 stdout 只许有那一个 JSON
 }
 
 $gc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataGrid)
 $pos = $win.FindAll($TS::Descendants, $gc) | Where-Object { $_.Current.AutomationId -eq 'QryPositionControl' } | Select-Object -First 1
-if (-not $pos) { Emit-Fail 'NO_POSITION_GRID' '找不到持仓表（先切到「持仓」页签；如果页签就在持仓上，那是界面版本变了）' }
+if (-not $pos) { Emit-Fail 'NO_POSITION_GRID' '找不到持仓表（先切到「持仓」页签；页签就在持仓上却读不到，那是界面版本变了）' }
+
+# ---------- 横向滚动：自己滚回最左，而不是带着错位数据继续读 ----------
+$sp = $null
+try {
+    if ($pos.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern, [ref]$sp)) {
+        if ($sp.Current.HorizontallyScrollable -and $sp.Current.HorizontalScrollPercent -gt 0) {
+            $script:warns += ('持仓表原本横向滚动在 {0:N0}%，已自动滚回最左' -f $sp.Current.HorizontalScrollPercent)
+            try { $sp.SetScrollPercent(0, -1) } catch { $script:warns += '自动滚回失败，本次列可能错位' }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+} catch { }
 
 # ---------- 列头 ----------
 $hc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::HeaderItem)
@@ -95,22 +128,13 @@ foreach ($hh in $pos.FindAll($TS::Descendants, $hc)) {
 }
 $cols = @($cols | Sort-Object X)
 
-# 列头一个都没读到 = 拿不到任何字段名，硬输出就是一堆空值，直接算失败
+# 列头一个都读不到 = 拿不到任何字段名，硬输出就是一堆空值，直接算失败
 if ($cols.Count -eq 0) { Emit-Fail 'NO_COLUMNS' '持仓表在，但列头一个都读不到（界面结构变了）' }
-if ($cols.Count -ne 19) {
-    $script:warns += ('认出 {0} 列（预期 19），界面版本可能变了，字段可能对不上' -f $cols.Count)
-}
 
-# ---------- 横向滚动检测 ----------
-# 单元格是按列头 X 坐标配对的，表横向滚动后列头不动、单元格会移，配出来就串位
-$sp = $null
-try {
-    if ($pos.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern, [ref]$sp)) {
-        if ($sp.Current.HorizontallyScrollable -and $sp.Current.HorizontalScrollPercent -gt 0) {
-            $script:warns += ('持仓表已横向滚动（{0:N0}%），列可能错位——先滚回最左再读' -f $sp.Current.HorizontalScrollPercent)
-        }
-    }
-} catch { }
+$gotNames = @($cols | ForEach-Object { $_.Name })
+if (($gotNames -join '|') -ne ($EXPECTED_COLUMNS -join '|')) {
+    $script:warns += ('列名/列数与预期不符——预期 [{0}]，实际 [{1}]' -f ($EXPECTED_COLUMNS -join ','), ($gotNames -join ','))
+}
 
 # ---------- 行 ----------
 $dc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)
@@ -134,28 +158,26 @@ foreach ($it in $items) {
     }
 
     $row = [ordered]@{ row = $idx }
+    $filled = 0
     foreach ($c in $cols) {
-        # 同一列可能匹配到多个 Custom，取 X 最小的那个（最贴近列头起点）
         $hit = @($cells | Where-Object { $_.X -ge ($c.X - 4) -and $_.X -lt ($c.X + $c.W) } | Sort-Object X)
-        $row[$c.Name] = if ($hit.Count -gt 0) { $hit[0].Name } else { '' }
+        $v = if ($hit.Count -gt 0) { $hit[0].Name } else { '' }
+        if ($v -ne '') { $filled++ }
+        $row[$c.Name] = $v
+    }
+
+    # 半张表比全空更难发现：列头在、值却大面积读不到（被遮挡/还没渲染完）
+    if ($cols.Count -gt 0 -and $filled -lt [math]::Ceiling($cols.Count / 2)) {
+        $script:warns += ('第 {0} 行只读到 {1}/{2} 个有值的格，可能没渲染完或被遮挡' -f $idx, $filled, $cols.Count)
     }
     $out += [pscustomobject]$row
 }
 
-$meta = [ordered]@{
-    ok             = $true
-    at             = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
-    rows           = $out.Count
-    columns        = $cols.Count
-    pairing        = 'x-coord'
-    source         = 'uia:QryPositionControl'
-    windowRestored = $script:restored
-    warnings       = @($script:warns)
-}
+$meta = New-Meta -Columns $cols.Count -Pairing 'x-coord' -RowCount $out.Count -Ok $true
 
 if ($Json) {
-    $payload = [pscustomobject]@{ ok = $true; _meta = [pscustomobject]$meta; rows = @($out) }
-    ConvertTo-Json -InputObject $payload -Depth 5
+    $payload = [pscustomobject]@{ ok = $true; _meta = $meta; rows = @($out) }
+    ConvertTo-Json -InputObject $payload -Depth 6
     exit 0
 }
 
