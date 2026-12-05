@@ -28,7 +28,7 @@ you directly (per-fill price and commission, position cost basis).
 
 1. **只在虚拟盘（模拟盘）里用。** 这套工具是为模拟盘写的，**不要用于实盘**。非要试实盘：先用模拟盘跑满一周、每次自己核对数据，盈亏与合规责任全部由你承担。完整条款见 [DISCLAIMER.md](DISCLAIMER.md)。
 2. **只读** —— 这个仓库里没有下单、没有止损、没有撤单的代码。
-3. **窗口不能最小化** —— 最小化时 UIA 读出来是残数据，比不读更危险。
+3. **窗口不能最小化** —— 最小化时 UIA 读不到内容。脚本会尝试自动还原并记一条 `warnings`，但还原可能失败（窗口被别的东西锁住时），失败会明确告诉你「读到的可能不全」。
 4. **读持仓默认用 `position2.ps1`**（纯 UIA，不动鼠标）；`position.ps1` 会右键并开关止损对话框，只在需要**最新价**时用，跑的时候别动鼠标。
 5. **不构成投资建议** —— 期货有高风险，可能损失全部本金。
 6. **界面版本一变就可能失效** —— 失效是安全的（找不到元素 / 行数为 0），不会误操作。
@@ -81,7 +81,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1      # 
 |---|---|---|
 | `state.ps1` | 账户权益/可用、下单面板、持仓表行数、底部指数 | 只读 |
 | `quotes.ps1` | 12 个合约行情（新浪→东财兜底）、主力换月检测、过期判定 | 完全不碰 |
-| `deals.ps1` | 成交明细：时间/合约/买卖/开平/**成交价**/**手续费**/手数 | 切页签（UIA，不点坐标） |
+| `deals.ps1` | 成交明细：时间/合约/买卖/开平/**成交价**/**手续费**/手数 | 抢前台 + 切页签（UIA，不点坐标） |
 | `position2.ps1` | 持仓全貌：合约/方向/手数/成本/浮盈/保证金/资金占比（19 列） | **纯 UIA，不动鼠标** |
 | `position.ps1` | 同上，多一个**最新价** | 右键 + 开关止损对话框 |
 
@@ -160,6 +160,18 @@ Register-ScheduledTask -TaskName "ths-deals-archive" -Action $act `
 所以正确姿势是：**要数据就读界面**（`deals.ps1` / `position2.ps1`），**要历史就定时 `-Csv` 存档**。
 反过来（信任本地文件、把界面当补充）会踩坑。
 
+## 运行时文件写在哪
+
+不写脚本目录（装进 `Program Files` 这类只读位置会直接失败），默认写 `%LOCALAPPDATA%\ths-futures\`：
+
+```
+quotes-YYYYMMDD.csv        quotes.ps1 每次追加一行
+main.csv                   主力对照表
+deals-YYYYMMDD-HHmmss.csv  deals.ps1 -Csv 的存档
+```
+
+`quotes.ps1 -OutDir D:\my-data` 可以换地方。
+
 ## 给 AI 用：输出约定（三条硬规矩）
 
 这套脚本的第一用途是**给 agent 装眼睛**——让它能回答「我现在什么仓位」。所以输出格式不是随便定的：
@@ -223,7 +235,7 @@ Register-ScheduledTask -TaskName "ths-deals-archive" -Action $act `
 
 - Windows + 同花顺期货通已启动并登录
 - **Windows PowerShell 5.1**（脚本是 UTF-8 with BOM；pwsh 7 也能跑但没系统测过）
-- 窗口**不能最小化**（最小化时 UIA 元素不可用，会抛 `ElementNotEnabledException`）
+- 窗口**不能最小化**：最小化时 UIA 读不到内容。**会碰窗口的四个脚本**（`state` / `deals` / `position2` / `position`）都会 `ShowWindow` 尝试自动还原并记进 `warnings`，还原后还会重新确认一次状态——不是"以为还原了"。
 
 ## 关键实现说明（改代码前必读）
 

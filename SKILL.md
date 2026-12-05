@@ -16,8 +16,8 @@ description: "读同花顺期货通（PC 客户端）的状态：持仓全貌、
 
 - Windows
 - 同花顺期货通已启动并登录
-- **Windows PowerShell 5.1**（不是 pwsh 7；脚本是 UTF-8 with BOM，pwsh 也能跑但没测）
-- 窗口不必在前台，但**不能最小化**（最小化时 UIA 读不到）
+- **Windows PowerShell 5.1**（系统自带）。脚本是 UTF-8 with BOM，在 PowerShell 7 上没系统测过，建议就用 5.1
+- 窗口不必在前台，但**不能最小化**（最小化时 UIA 读不到）。脚本会尝试自动还原并记进 `_meta.warnings`
 
 ## 五个脚本
 
@@ -25,7 +25,7 @@ description: "读同花顺期货通（PC 客户端）的状态：持仓全貌、
 |---|---|---|
 | `state.ps1` | 账户权益/可用、下单面板、持仓表行数、底部指数 | 只读 |
 | `quotes.ps1` | 12 个合约行情（新浪→东财兜底）、主力合约检测 | 完全不碰 |
-| `deals.ps1` | 成交明细：时间/合约/买卖/开平/**成交价**/**手续费**/手数 | 只切页签 |
+| `deals.ps1` | 成交明细：时间/合约/买卖/开平/**成交价**/**手续费**/手数 | 抢前台 + 切页签（UIA，不点坐标） |
 | `position2.ps1` | 持仓全貌（纯 UIA）：合约/方向/持仓/成本/浮盈/保证金/资金占比 | **不动鼠标** |
 | `position.ps1` | **兼容路径**：同上但走右键对话框，只在需要**最新价**时用 | 会右键+开关对话框 |
 
@@ -35,14 +35,28 @@ description: "读同花顺期货通（PC 客户端）的状态：持仓全貌、
 ## 用法
 
 ```powershell
+# 四个入口都支持 -Json，输出同一个信封 { ok, _meta, rows/data }
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\state.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\quotes.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deals.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deals.ps1 -Csv    # 存档
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deals.ps1 -Csv -Limit 20
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position2.ps1     # 首选：毫秒、不动鼠标
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position2.ps1 -Json
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1      # 需要最新价时才用
 ```
+
+常用参数：
+
+| 脚本 | 参数 |
+|---|---|
+| `state` | `-Json`、`-Full`（附全部文本） |
+| `quotes` | `-Codes AU2702,AG2702`、`-MaxAgeSec 120`、`-Source auto\|sina\|eastmoney`、`-RollMonths 6`、`-NoRoll`、`-NoSave`、`-AssumeTrading`、`-OutDir`、`-Json` |
+| `deals` | `-Limit N`（最近 N 笔，最新在上）、`-Csv`、`-Json` |
+| `position2` | `-Json` |
+| `position` | `-Json`、`-Force`（跳过"鼠标正在动"检查） |
+
+**读之前先看 `_meta`**：`ok=false` 表示"我没看见"，不是"没有"；`warnings` 里影响结论，`missing` 里只是没拿到。
+
+运行时文件（行情归档、主力表、成交存档）写在 `%LOCALAPPDATA%\ths-futures\`，不写脚本目录。
 
 ## 关键实现说明（改代码前必读）
 
