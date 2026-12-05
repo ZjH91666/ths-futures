@@ -28,12 +28,17 @@ function Ok($r) {
     return ($r.Width -gt 0)
 }
 
+$script:restored = $false
+$script:warns = @()
+
 $a = Get-AppWindow
 if (-not $a) { 'ERR:NO_WINDOW'; exit 1 }
 $win = $a.El
 if ([RealIn]::IsIconic($a.Handle)) {
     [RealIn]::ShowWindow($a.Handle, 9) | Out-Null
     Start-Sleep -Milliseconds 900
+    $script:restored = $true
+    $script:warns += '窗口曾是最小化，已自动还原'
     'WINDOW restored_from_minimized'
 }
 
@@ -86,17 +91,32 @@ foreach ($it in $items) {
     $out += [pscustomobject]$row
 }
 
+if ($cols.Count -gt 0 -and $cols.Count -lt 19) {
+    $script:warns += ('只认出 {0} 列（预期 19），界面版本可能变了' -f $cols.Count)
+}
+
+$meta = [ordered]@{
+    at             = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
+    rows           = $out.Count
+    source         = 'uia:QryPositionControl'
+    columns        = $cols.Count
+    windowRestored = $script:restored
+    warnings       = @($script:warns)
+}
+
 if ($Json) {
-    ConvertTo-Json -InputObject @($out) -Depth 4
+    $payload = [pscustomobject]@{ _meta = [pscustomobject]$meta; rows = @($out) }
+    ConvertTo-Json -InputObject $payload -Depth 5
     exit 0
 }
 
+'POSITION rows={0}  cols={1}  at={2}  (纯 UIA，未动鼠标)' -f $out.Count, $cols.Count, $meta.at
+foreach ($w in $script:warns) { 'WARN {0}' -f $w }
 if ($out.Count -eq 0) {
-    'POSITION rows=0（没有持仓）'
+    '（没有持仓）'
+    'DONE'
     exit 0
 }
-
-'POSITION rows={0}  (纯 UIA，未动鼠标)' -f $out.Count
 foreach ($r in $out) {
     '{0} {1} {2} {3}/{4}手  成本 {5}  浮盈 {6} ({7})  保证金 {8}  占比 {9}' -f `
         $r.row, $r.合约号, $r.多空, $r.总仓, $r.可用, $r.开仓均价, $r.逐笔浮盈, $r.浮盈比例, $r.保证金, $r.资金占比
