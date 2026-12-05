@@ -117,28 +117,41 @@ async function readRisk() {
   const path = getRiskPath()
   let raw = {}
   let exists = true
+  let parseError = false
   try {
-    raw = JSON.parse(await readFile(path, 'utf8'))
+    const text = await readFile(path, 'utf8')
+    try {
+      raw = JSON.parse(text)
+    } catch {
+      // 文件被写坏过：这是**可恢复的状态**，不是异常。
+      // 直接 throw 的话 GET 和 POST 会一起 500，设置页既看不到现状也存不回去，只能手改文件。
+      parseError = true
+      raw = {}
+    }
   } catch (error) {
     if (error && error.code === 'ENOENT') exists = false
     else throw error
   }
-  return { raw, risk: coerce(raw, DEFAULTS), path, exists }
+  return { raw, risk: coerce(raw, DEFAULTS), path, exists, parseError }
 }
 
 async function writeRisk(patch) {
-  const { raw, risk, path } = await readRisk()
-  const next = coerce(patch || {}, risk)
-  // 以现有文件为基底，只覆盖我们认识的字段——
-  // 不能只保留 _ 注释再把别的键丢掉：脚本可能还在读插件不认识的字段，
-  // 丢一个就可能让闸门退化成"没有限制"。
-  const merged = { ...raw, ...next, updatedAt: new Date().toISOString().slice(0, 10) }
+  const { raw, risk, path, parseError } = await readRisk()
+  // 文件坏了就先留一份残骸，再按默认值 + 这次提交重建——别静默丢掉用户原来的内容
+  let backup = ''
+  if (parseError) {
+    backup = path + '.broken-' + Date.now()
+    try { await copyFile(path, backup) } catch { backup = '' }
+  }
+  const base = parseError ? DEFAULTS : risk
+  const next = coerce(patch || {}, base)
+  const merged = { ...(parseError ? {} : raw), ...next, updatedAt: new Date().toISOString().slice(0, 10) }
   const text = JSON.stringify(merged, null, 2) + '\n'
   await mkdir(dirname(path), { recursive: true })
   const tmp = join(dirname(path), `.risk.json.${process.pid}.${++seq}.tmp`)
   await writeFile(tmp, text, 'utf8')
   await renameWithRetry(tmp, path)
-  return { raw: merged, risk: coerce(merged, DEFAULTS), path, exists: true }
+  return { raw: merged, risk: coerce(merged, DEFAULTS), path, exists: true, rebuilt: parseError, backup }
 }
 
 function isLoopback(req) {
@@ -225,8 +238,8 @@ export function apply(ctx) {
   route('/dsh-ths/risk', async (req, res) => {
     if (!isAllowed(req)) return send(res, 403, { ok: false, error: '拒绝：只允许本机同源页面' })
     if (req.method === 'GET') {
-      const { risk, path, exists } = await readRisk()
-      return send(res, 200, { ok: true, path, exists, risk })
+      const { risk, path, exists, parseError } = await readRisk()
+      return send(res, 200, { ok: true, path, exists, parseError, risk })
     }
     if (req.method === 'POST') {
       // 写操作额外要求 JSON content-type：跨站"简单请求"发不了这个类型
@@ -236,8 +249,8 @@ export function apply(ctx) {
       }
       try {
         const body = await readBody(req)
-        const { risk, path, exists } = await serial(() => writeRisk(body))
-        return send(res, 200, { ok: true, path, exists, risk })
+        const { risk, path, exists, rebuilt, backup } = await serial(() => writeRisk(body))
+        return send(res, 200, { ok: true, path, exists, risk, rebuilt, backup })
       } catch (error) {
         return send(res, 400, { ok: false, error: String((error && error.message) || error) })
       }

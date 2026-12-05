@@ -165,6 +165,11 @@ if ($null -ne $declaredRows -and $items.Count -lt $declaredRows) {
     $script:warns += ('表格声明 {0} 行，实际只取到 {1} 个行对象——可能只读到可见部分（行虚拟化）' -f $declaredRows, $items.Count)
     $script:missing += '可能有被虚拟化隐藏的持仓行'
 }
+# 声明有行、却一个行对象都没有 = 没渲染完/读取失败，**不是"没有持仓"**。
+# 对交易助手来说这个方向最贵：它会让人以为空仓。
+if ($null -ne $declaredRows -and $declaredRows -gt 0 -and $items.Count -eq 0) {
+    Emit-Fail 'ROWS_UNREADABLE' ('表格声明有 {0} 行，但一个行对象都没取到（界面还没渲染完？）' -f $declaredRows)
+}
 
 $out = @()
 $idx = 0
