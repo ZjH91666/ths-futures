@@ -62,7 +62,9 @@ function Test-TradingHours($now) {
     if ($now.DayOfWeek -eq 'Sunday') { return $false }
     if ($now.DayOfWeek -eq 'Saturday' -and $now.TimeOfDay -ge [timespan]::Parse('03:00')) { return $false }
     $t = $now.TimeOfDay
-    $ranges = @(@('09:00','10:15'), @('10:30','11:30'), @('13:30','15:00'), @('21:00','23:59'), @('00:00','01:00'))
+    # 夜盘收尾到 02:30（黄金/白银等）。这里宁可多算：多算的代价是"交易时段内报 STALE"，
+    # 少算的代价是"真行情停了却不报警"——后者更糟。
+    $ranges = @(@('09:00','10:15'), @('10:30','11:30'), @('13:30','15:00'), @('21:00','23:59'), @('00:00','02:30'))
     foreach ($r in $ranges) {
         if ($t -ge [timespan]::Parse($r[0]) -and $t -le [timespan]::Parse($r[1])) { return $true }
     }
@@ -242,7 +244,14 @@ if ($stale.Count -gt 0) {
     'STALE 行情过期: ' + ($stale -join ', ')
 } else {
     $ages = $rows | Where-Object { $null -ne $_.QTime } | ForEach-Object { [int]$_.AgeSec } | Sort-Object
-    if ($ages.Count -gt 0) { 'FRESH max_age={0}s (阈值 {1}s)' -f $ages[-1], $MaxAgeSec }
+    if ($ages.Count -gt 0) {
+        if (-not $trading) {
+            # 非交易时段数据本来就停在上一场收盘，说 "FRESH" 是误导
+            'NOTRADING 非交易时段，不判过期（最新一条 {0}s 前，即上一场收盘）' -f $ages[-1]
+        } else {
+            'FRESH max_age={0}s (阈值 {1}s)' -f $ages[-1], $MaxAgeSec
+        }
+    }
 }
 
 'RULE 本数据只用于看方向；填价/判成交请以 app 盘口为准'
