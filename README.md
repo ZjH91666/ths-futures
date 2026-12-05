@@ -3,10 +3,31 @@
 Read the UI state of **同花顺期货通** (THS Futures, `happ.exe`, a WPF client) on Windows via
 UI Automation — positions, fills with fees, equity, quotes. **Read-only: no order code in this repo.**
 
-> Tested only against **同花顺期货通** (the futures client), never against the 同花顺 main client.
-> THS does ship an official API; this project is the *UI layer* alternative — it works on an
-> already-logged-in desktop client, needs no API key, and can read things the API does not hand
-> you directly (per-fill price and commission, position cost basis).
+## Supported software — exactly one
+
+| | |
+|---|---|
+| ✅ **同花顺期货通**（Windows PC 客户端，`happ.exe`） | 本仓库唯一支持的软件 |
+| ❌ 同花顺主客户端 / 手机 App / 网页版 | 没测过，几乎肯定不适用 |
+| ❌ 文华财经 / 博易大师 / 快期 / 券商自带客户端 | 不支持 |
+
+THS does ship an official API; this project is the *UI layer* alternative — it works on an
+already-logged-in desktop client, needs no API key, and can read things the API does not hand
+you directly (per-fill price and commission, position cost basis).
+
+> **Not an official THS product.** Not affiliated with, endorsed by, or authorized by 同花顺.
+> Automating a client's UI may violate that client's terms of service — you use this at your own risk.
+
+## ⚠️ 使用前必读
+
+1. **只读** —— 这个仓库里没有下单、没有止损、没有撤单的代码。
+2. **模拟盘辅助工具** —— 拿它做实盘决策的**唯一**依据 = 风险自负。界面会滞后、会读错。
+3. **窗口不能最小化** —— 最小化时 UIA 读出来是残数据，比不读更危险。
+4. **`position.ps1` 会动鼠标** —— 右键持仓行 → 打开/关闭止损对话框，跑的时候别动鼠标。
+5. **不构成投资建议** —— 期货有高风险，可能损失全部本金。
+6. **界面版本一变就可能失效** —— 失效是安全的（找不到元素 / 行数为 0），不会误操作。
+
+完整中文说明：[docs/使用说明.md](docs/使用说明.md)
 
 ---
 
