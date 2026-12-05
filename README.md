@@ -43,7 +43,7 @@ you directly (per-fill price and commission, position cost basis).
 这套脚本从 Windows UI Automation 的**文字层**读：
 
 - **成交表** `QryTradeControl` 是标准 WPF DataGrid → 每笔的时间/合约/买卖/开平/**成交价**/**手续费**/手数都能读
-- **持仓表** `QryPositionControl` 的行是 `DataItem`、单元格是 `ControlType.Custom`、`Name` 就是显示文本 → 19 列全可读（成本、浮盈、保证金、资金占比…），**不需要右键、不移动鼠标**
+- **持仓表** `QryPositionControl` 的行是 `DataItem`，每格是 `ControlType.Custom` 外框 + 子 `Text`，**显示文本在子 Text 的 `Name` 上**（空值格没有 Text）→ 19 列全可读（成本、浮盈、保证金、资金占比…），**不需要右键、不移动鼠标**
 - **行情**走新浪（主）→ 东方财富（备），不依赖客户端自选表（那是位图）
 
 持仓有两条路：`position2.ps1` 纯 UIA，毫秒级、不动鼠标（没有最新价）；`position.ps1` 走右键止损对话框，慢且有鼠标动作，但能拿到最新价。
@@ -165,7 +165,7 @@ Register-ScheduledTask -TaskName "ths-deals-archive" -Action $act `
 不写脚本目录（装进 `Program Files` 这类只读位置会直接失败），默认写 `%LOCALAPPDATA%\ths-futures\`：
 
 ```
-quotes-YYYYMMDD.csv        quotes.ps1 每次追加一行
+quotes-YYYYMMDD.csv        quotes.ps1 每次运行**每个合约追加一行**（默认 12 个 = 12 行），表头只写一次
 main.csv                   主力对照表
 deals-YYYYMMDD-HHmmss.csv  deals.ps1 -Csv 的存档
 ```
@@ -181,7 +181,7 @@ deals-YYYYMMDD-HHmmss.csv  deals.ps1 -Csv 的存档
 
 | 情况 | 输出 | 退出码 |
 |---|---|---|
-| 表在、确实 0 行（没持仓） | `POSITION rows=0（没有持仓）` | 0 |
+| 表在、确实 0 行（没持仓） | `POSITION rows=0  cols=19  at=...  (纯 UIA，未动鼠标)` + 下一行 `（没有持仓）` | 0 |
 | 找不到表 / 窗口读不到 / 字段缺失 | `ERR:NO_POSITION_GRID` 之类 | 非 0 |
 
 **绝不返回「空数组」冒充「没有持仓」。** 空数组会让 AI 顺着「我没仓位」往下推理，而真相可能是「我没看见」。
@@ -200,17 +200,21 @@ deals-YYYYMMDD-HHmmss.csv  deals.ps1 -Csv 的存档
     "pairing": "x-coord",
     "source": "uia:QryPositionControl",
     "windowRestored": false,
-    "warnings": []
+    "warnings": [],
+    "missing": []
   },
   "rows": [ ... ]
 }
 ```
 
-失败时字段全在，只是值变 null：
+失败时字段全在，只是值变 null（`at` 照样有）：
 
 ```json
-{ "ok": false, "_meta": { "ok": false, "rows": null, "columns": null, "pairing": null,
-  "source": "uia:QryPositionControl", "warnings": ["NO_POSITION_GRID ..."] }, "rows": null }
+{ "ok": false,
+  "_meta": { "ok": false, "at": "2026-12-06T01:09:31+08:00", "rows": null, "columns": null,
+             "pairing": null, "source": "uia:QryPositionControl", "windowRestored": false,
+             "warnings": ["NO_POSITION_GRID ..."], "missing": [] },
+  "rows": null }
 ```
 
 - `at` —— 数据是**几点的**。界面会滞后，十分钟前的持仓不等于现在
@@ -219,23 +223,25 @@ deals-YYYYMMDD-HHmmss.csv  deals.ps1 -Csv 的存档
 - `missing` —— 只是"没读到"，不代表出错（指数没抓到、某一边的价锚不到）。**不进 warnings**，免得看多了麻木
 - `-Json` 模式下 **stdout 只有那一个 JSON**，日志一律不进
 
-**最小公共集**（所有脚本都有）：`ok` `at` `source` `windowRestored` `warnings` `missing`。
+**最小公共集**（`state` / `quotes` / `deals` / `position2` 四个信封脚本都有）：`ok` `at` `source` `windowRestored` `warnings` `missing`。
 其余按脚本补：`position2.ps1` 加 `rows` `columns` `pairing`；`state.ps1` 的数据在 `data` 里。
 
-文本模式也会打一行 `POSITION rows=1 cols=19 at=...`。
+> `position.ps1 -Json` 是**旧格式**：直接输出一个裸数组，没有 `ok`/`_meta`，失败时只打一行 `ERR:...` 文本。它是兼容路径，没跟上这套信封。
+
+文本模式也会打一行 `POSITION rows=1  cols=19  at=...  (纯 UIA，未动鼠标)`（双空格是原样）。
 
 ### 3. 眼睛不该有手（幂等）
 
 读操作必须让软件**回到原样**：不点、不切页签、不留对话框。
 
-- `position2.ps1` ✅ 纯 UIA，跑完什么都没变
+- `position2.ps1` ✅ 纯 UIA，不开对话框、不点鼠标。**但它会切到「持仓」页签且不切回，还会把持仓表的横向滚动条归零**——不是"什么都没变"
 - `position.ps1` ⚠️ 右键 + 开关对话框，所以只在「需要最新价」时才用，而且跑之前会先确认鼠标空闲
 
 ## 前提
 
 - Windows + 同花顺期货通已启动并登录
-- **Windows PowerShell 5.1**（脚本是 UTF-8 with BOM；pwsh 7 也能跑但没系统测过）
-- 窗口**不能最小化**：最小化时 UIA 读不到内容。**会碰窗口的四个脚本**（`state` / `deals` / `position2` / `position`）都会 `ShowWindow` 尝试自动还原并记进 `warnings`，还原后还会重新确认一次状态——不是"以为还原了"。
+- **Windows PowerShell 5.1**（脚本是 UTF-8 with BOM）。PowerShell 7 **没系统测过**，建议就用 5.1
+- 窗口**不能最小化**：最小化时 UIA 读不到内容。会碰窗口的四个脚本都会 `ShowWindow` 尝试自动还原，但**只有 `state` 和 `deals` 会还原后再确认一次状态**并把失败记进 `warnings`；`position2` 是"尝试了就当还原了"，`position` 连 `_meta` 都没有。
 
 ## 关键实现说明（改代码前必读）
 
