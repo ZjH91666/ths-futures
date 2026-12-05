@@ -86,12 +86,20 @@ Focus-App $a.Handle | Out-Null
 Start-Sleep -Milliseconds 400
 
 # ---------- 切到「成交」页签 ----------
-# 优先 SelectionItemPattern（窗口挪了也不怕），点不到才退回坐标点击
+# 优先 SelectionItemPattern（窗口挪了也不怕），点不到才退回坐标点击。
+# 注意：底部页签的 TabItem 自己没名字（Name 是 'Flight.Product.Controls.TabItemAnimation…'），
+# 文字在它的子 Text 节点里，所以要往里找一层。
 $tabHit = $false
 $ti = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)
+$tcTab = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
 foreach ($t in $win.FindAll($TS::Descendants, $ti)) {
     try {
-        if ($t.Current.Name -match '成交') {
+        $tr = $t.Current.BoundingRectangle
+        if ([int]$tr.Y -lt 1100 -or [int]$tr.Width -le 0) { continue }
+        $label = ''
+        $inner = $t.FindFirst($TS::Descendants, $tcTab)
+        if ($inner) { $label = $inner.Current.Name }
+        if ($label -eq '成交') {
             $sel = $null
             if ($t.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sel)) {
                 $sel.Select()

@@ -98,7 +98,33 @@ if ([ThsWin32.Native]::IsIconic($a.Handle)) {
 
 $gc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataGrid)
 $pos = $win.FindAll($TS::Descendants, $gc) | Where-Object { $_.Current.AutomationId -eq 'QryPositionControl' } | Select-Object -First 1
-if (-not $pos) { Emit-Fail 'NO_POSITION_GRID' '找不到持仓表（先切到「持仓」页签；页签就在持仓上却读不到，那是界面版本变了）' }
+
+# 当前页签可能停在「成交」或「委托」上（别的脚本切走过）——先自己切回「持仓」再找一次。
+# 注意：底部页签的 TabItem 本身没有名字（Name 是 'Flight.Product.Controls.TabItemAnimation…'），
+# 文字在它的子 Text 节点里，所以必须往里找一层。
+if (-not $pos) {
+    $ti = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)
+    $tc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+    foreach ($t in $win.FindAll($TS::Descendants, $ti)) {
+        try {
+            $r = $t.Current.BoundingRectangle
+            if ([int]$r.Y -lt 1100 -or [int]$r.Width -le 0) { continue }   # 只要底部那排
+            $label = ''
+            $inner = $t.FindFirst($TS::Descendants, $tc)
+            if ($inner) { $label = $inner.Current.Name }
+            if ($label -eq '持仓') {
+                $sel = $null
+                if ($t.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sel)) {
+                    $sel.Select()
+                    Start-Sleep -Milliseconds 800
+                    break
+                }
+            }
+        } catch { }
+    }
+    $pos = $win.FindAll($TS::Descendants, $gc) | Where-Object { $_.Current.AutomationId -eq 'QryPositionControl' } | Select-Object -First 1
+}
+if (-not $pos) { Emit-Fail 'NO_POSITION_GRID' '找不到持仓表（自动切到「持仓」页签后仍然没有；界面版本可能变了）' }
 
 # ---------- 横向滚动：自己滚回最左，而不是带着错位数据继续读 ----------
 $sp = $null
