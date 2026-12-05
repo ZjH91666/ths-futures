@@ -82,6 +82,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1 -Json
 - 不读自选表行情行、K 线、五档（整块位图，UIA 零节点）。
 - 不做技术分析、不给交易建议。
 
+## 仓库里有什么 / 没什么
+
+**这里只有「看」的那一半。** 下单、止损、撤单、风控闸门都不在仓库里。
+
+| 类别 | 在仓库里 | 没在仓库里 |
+|---|---|---|
+| 读状态 | `state.ps1` `quotes.ps1` `deals.ps1` `position2.ps1` `position.ps1` | |
+| 基础设施 | `common.ps1` `lib.ps1` `ticks.ps1` | |
+| DSH 设置面板 | `plugin/dsh-ths-risk` | 面板编辑的 `risk.json` 由 `risk.ps1` 读——**`risk.ps1` 没开源** |
+| 下单 | | `act.ps1`（买多 / 卖空 / 平仓 / 限价单） |
+| 止损止盈 | | `stop.ps1`（设置 / 查询 / 撤销 / 替换） |
+| 闸门 | | `risk.ps1` + `risk.json`（总开关、手数上限、持仓上限、白名单、时段、口令） |
+| 自检与辅助 | | `preflight.ps1` `specs.ps1` `baseline.ps1` `roll-check.ps1` `win.ps1` |
+
+所以：**clone 下来只能看，不能下单。** 设置面板是给「自己有下单脚本、想加一道闸门」的人留的接口。
+
 ## 可选：DSH 设置面板（`plugin/dsh-ths-risk`）
 
 一个 DSH 插件，在设置里加一页「鱼鱼玩期货」，编辑 `risk.json`——下单脚本启动时读的那份闸门配置。
