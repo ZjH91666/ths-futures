@@ -31,21 +31,22 @@ let seq = 0
 
 // Windows 上 rename 到"已存在的目标"不是原子替换：目标正被别的进程读
 // （risk.ps1 每次启动都读一次这个文件）或被杀软扫描时会抛 EPERM。
-// 重试几次，还不行就退回复制+删除。
+//
+// 只重试，**不做 copyFile 兜底**：copyFile 也要打开目标写，目标被独占锁时同样失败，
+// 却会把"原子替换"降级成"原地覆写"——进程中途死掉就是半截 JSON。
+// 宁可直接报错让用户重试，也不能制造一个坏掉的闸门文件。
 async function renameWithRetry(from, to) {
-  for (let i = 0; i < 3; i++) {
+  let lastError = null
+  for (let i = 0; i < 4; i++) {
     try {
       await rename(from, to)
       return
     } catch (error) {
-      if (i === 2) {
-        await copyFile(from, to)
-        await unlink(from)
-        return
-      }
-      await new Promise((r) => setTimeout(r, 50))
+      lastError = error
+      await new Promise((r) => setTimeout(r, 60))
     }
   }
+  throw new Error(`写入失败（目标文件可能正被读取，稍后重试）：${lastError && lastError.code}`)
 }
 
 // risk.json 按这个顺序找：
@@ -147,9 +148,18 @@ function isLoopback(req) {
 
 // 只回环还不够：你浏览器里随便哪个网页都能向后端发一条"简单请求"
 // （text/plain + no-cors 不会被预检拦住），把 mode 改成 auto。
-// 所以再卡两道：同源 Origin、以及浏览器的 Sec-Fetch-Site。
+//
+// 而 Origin / Host 的同源比较是**自证**的——DNS rebinding 攻击里，攻击者页面和请求 URL
+// 是同一个域名，Origin 与 Host 天然相等；本机跑隧道/反代时 remoteAddress 也还是回环。
+//
+// 真正有效的一道：**要求一个自定义请求头**。跨源请求带自定义头会触发 CORS 预检，
+// 而我们从不下发 Access-Control-Allow-* 头，预检必然失败 → 浏览器根本不会发出真正的请求。
+// 顺带把"任意网页能探测这个端口是否存在"也堵上。
+const GUARD_HEADER = 'x-ths-risk'
+
 function isAllowed(req) {
   if (!isLoopback(req)) return false
+  if (req.headers[GUARD_HEADER] !== '1') return false
   const origin = req.headers.origin
   if (origin) {
     try {
@@ -158,8 +168,7 @@ function isAllowed(req) {
       return false
     }
   }
-  const site = req.headers['sec-fetch-site']
-  if (site === 'cross-site') return false
+  if (req.headers['sec-fetch-site'] === 'cross-site') return false
   return true
 }
 

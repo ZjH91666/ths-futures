@@ -17,14 +17,19 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 . "$PSScriptRoot\common.ps1"
 
-# 只要两个窗口函数。**不 dot-source lib.ps1** —— 那个会编译整套键鼠注入
+# 只要三个窗口函数。**不 dot-source lib.ps1** —— 那个会编译整套键鼠注入
 # （mouse_event / keybd_event / SetCursorPos），而这个脚本对外宣称"只读、不点鼠标"。
+#
+# ⚠️ SetProcessDPIAware 不能省：原来它是 lib.ps1 在 dot-source 时顺带调的，
+# 删掉 lib.ps1 后进程就不再是 DPI-aware，而下面所有像素阈值都是按**物理像素**标定的。
 if (-not ('ThsWin32.Native' -as [type])) {
     Add-Type -Namespace ThsWin32 -Name Native -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 '@
 }
+try { [ThsWin32.Native]::SetProcessDPIAware() | Out-Null } catch { }
 
 $AE = [System.Windows.Automation.AutomationElement]
 $TS = [System.Windows.Automation.TreeScope]
@@ -212,11 +217,11 @@ try {
         $script:warns += ('{0} 个元素读取时抛异常（界面在重绘/元素已失效）' -f $script:visError)
     }
     if ($texts.Count -eq 0) {
-        if ($script:visError -gt 0) {
-            $script:warns += '一个文本都没读到，且伴随读取异常——这是读取失败，不是界面空白'
-        } else {
-            $script:missing += '一个文本都没读到（窗口可能没内容/被完全遮挡）'
-        }
+        # 窗口最小化时 FindAll 返回 0 个元素但**不抛异常**，visError 是 0——
+        # 所以这里不能靠 visError 判断，空读一律当失败：宁可报错，也别给一个"看着正常"的空状态。
+        if ($script:visError -gt 0) { $script:warns += '一个文本都没读到，且伴随读取异常' }
+        Out-Line 'ERR:EMPTY_UI 一个文本都没读到'
+        Emit-Result $data $false 'EMPTY_UI 一个文本都没读到（窗口最小化/被完全遮挡，或界面没加载完）'
     }
 
     $panel = Find-Panel $texts

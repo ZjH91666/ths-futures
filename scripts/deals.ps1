@@ -142,6 +142,7 @@ try {
         $script:missing += ('列头 {0} 个 ≠ 表格 {1} 列，跳过列位置校验' -f $colNames.Count, $colCount)
     } else {
         foreach ($idx in ($EXPECT_COL.Keys | Sort-Object)) {
+            if ($idx -ge $colNames.Count) { continue }   # 列数不够时别越界索引
             if ($colNames[$idx] -ne $EXPECT_COL[$idx]) {
                 $script:warns += ('第 {0} 列是「{1}」，预期「{2}」——列顺序变了，字段可能对错' -f $idx, $colNames[$idx], $EXPECT_COL[$idx])
             }
@@ -172,25 +173,40 @@ try {
         $t4 = $c4.V
         if ($t4 -and $t4.Trim() -like '*汇总*') {
             $nSummary++
-            $summary = [pscustomobject]@{
-                fee  = (Get-Cell $r 9).V
-                lots = (Get-Cell $r 10).V
-                pnl  = (Get-Cell $r 8).V
+            # 汇总三格也要检查读取成败，读失败就不要造一个 fee='' 的假汇总
+            $sf = Get-Cell $r 9
+            $sl = Get-Cell $r 10
+            $sp = Get-Cell $r 8
+            if ($sf.Ok -and $sl.Ok -and $sp.Ok) {
+                $summary = [pscustomobject]@{ fee = $sf.V; lots = $sl.V; pnl = $sp.V }
+            } else {
+                $script:missing += '汇总行读到了，但其中几格没读出来'
             }
             continue
         }
         if (-not $t2 -and -not $t4) { $nEmpty++; continue }
+
+        # 其余字段也走 Ok 检查：读失败的行整行进"读失败"，不要当成"正常行 + 空字段"混过去
+        $fx = @{}
+        $cellFail = 0
+        foreach ($ci in 3, 5, 6, 7, 8, 9, 10) {
+            $got = Get-Cell $r $ci
+            if (-not $got.Ok) { $cellFail++ }
+            $fx[$ci] = $got.V
+        }
+        if ($cellFail -gt 0) { $nReadFail++; continue }
+
         $nData++
         $list += [pscustomobject]@{
             time  = $t2
-            name  = (Get-Cell $r 3).V
+            name  = $fx[3]
             code  = $t4
-            side  = (Get-Cell $r 5).V
-            open  = (Get-Cell $r 6).V
-            price = (Get-Cell $r 7).V
-            pnl   = (Get-Cell $r 8).V
-            fee   = (Get-Cell $r 9).V
-            lots  = (Get-Cell $r 10).V
+            side  = $fx[5]
+            open  = $fx[6]
+            price = $fx[7]
+            pnl   = $fx[8]
+            fee   = $fx[9]
+            lots  = $fx[10]
         }
     }
 

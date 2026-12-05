@@ -323,13 +323,18 @@ $agesAll = @($rows | Where-Object { $null -ne $_.QTime } | ForEach-Object { [int
 $maxAge = if ($agesAll.Count -gt 0) { ($agesAll | Measure-Object -Maximum).Maximum } else { 0 }
 # 只"同一分钟"不算停推——盘中同一分钟里 12 个合约时间一致很正常。
 # 必须**又一致又超过 10 分钟**才算整批停推，否则这个字段会天天是 true。
-$batchStalled = ($uniqTimes.Count -eq 1 -and $rows.Count -gt 1 -and $maxAge -gt 600)
+# 而且要**交易时段内**才有意义：周末/收盘后所有合约停在同一时刻是正常现象，
+# 不加这个门就会在休市时报"数据源断了"，还把 NOTRADING 挤掉。
+$batchStalled = ($trading -and $uniqTimes.Count -eq 1 -and $rows.Count -gt 1 -and $maxAge -gt 600)
 
 if ($stale.Count -gt 0 -or $batchStalled) {
     # 「整批停推」必须排在逐条 STALE 前面：
     # 全部 >10 分钟时逐条也全都 >120 秒，先判 STALE 的话 STALLED 永远打不出来。
     if ($batchStalled) {
-        W ('STALLED 全部 {0} 个合约都停在 {1}（整批停推：不是收盘就是数据源断了，别当成实时价）' -f $rows.Count, $rows[0].QTime.ToString('HH:mm'))
+        # 别直接取 $rows[0] —— 第一条可能是没时间戳的东财降级行，取 .QTime 会空引用
+        $stamp = @($rows | Where-Object { $null -ne $_.QTime }) | Select-Object -First 1
+        $when = if ($stamp) { $stamp.QTime.ToString('HH:mm') } else { '(无时间戳)' }
+        W ('STALLED 全部 {0} 个合约都停在 {1}（整批停推：不是收盘就是数据源断了，别当成实时价）' -f $rows.Count, $when)
         $script:warns += '整批停推（所有合约同一时刻，且已超过 10 分钟）'
     }
     if ($stale.Count -gt 0) {
@@ -355,6 +360,11 @@ if ($sinaN -eq 0) {
 } elseif ($sinaN -lt $rows.Count) {
     W ('DEGRADED {0} 条降级到东财，无盘口' -f ($rows.Count - $sinaN))
 }
+
+# warnings 必须**打出来**：以前只往 _meta.warnings 里塞，文本模式永远看不见，
+# 等于"提醒"只在 JSON 消费方那边存在。
+foreach ($w in $script:warns) { W ('WARN ' + $w) }
+foreach ($m in $script:missing) { W ('MISS ' + $m) }
 
 # ---------- 落盘 ----------
 $savedPath = ''
