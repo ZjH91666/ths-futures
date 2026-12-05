@@ -22,6 +22,7 @@ $AE = [System.Windows.Automation.AutomationElement]
 $TS = [System.Windows.Automation.TreeScope]
 
 $script:warns = @()
+$script:missing = @()
 $script:restored = $false
 
 function Now-At { (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz') }
@@ -136,6 +137,7 @@ function Emit-Result($data, [bool]$ok, [string]$err) {
             source         = 'uia:state'
             windowRestored = $script:restored
             warnings       = @($script:warns)
+            missing        = @($script:missing)
         }
         if ($err) { $meta['error'] = $err }
         $payload = [pscustomobject]@{ ok = $ok; _meta = [pscustomobject]$meta; data = $data }
@@ -153,11 +155,11 @@ $data = [ordered]@{
     quote    = $null
     cap      = $null
     buttons  = [ordered]@{}
-    account  = [ordered]@{}
-    grids    = @()
-    indices  = @()
-    texts    = $null
-    edits    = $null
+    account   = [ordered]@{}
+    grids     = @()
+    indices   = @()
+    textCount = 0
+    editCount = 0
 }
 
 try {
@@ -169,12 +171,18 @@ try {
     $h = $a.Handle
     $win = $a.El
 
-    if ([RealIn]::IsIconic($h)) {
+    $wasIconic = [bool][RealIn]::IsIconic($h)
+    if ($wasIconic) {
         [RealIn]::ShowWindow($h, 9) | Out-Null
         Start-Sleep -Milliseconds 900
         $script:restored = $true
-        $script:warns += '窗口曾是最小化，已自动还原'
+        $script:warns += '窗口曾最小化，已尝试还原'
         Out-Line 'WINDOW restored_from_minimized'
+    }
+    # 还原是「尝试」，不是「成功」——重新问一次，别把"我以为"写进结构化数据
+    $stillIconic = [bool][RealIn]::IsIconic($h)
+    if ($wasIconic -and $stillIconic) {
+        $script:warns += '还原失败，窗口仍是最小化（读到的可能不全）'
     }
 
     $r = $win.Current.BoundingRectangle
@@ -182,18 +190,19 @@ try {
     $edits = Get-VisualEdits $win
 
     $data.window = [ordered]@{
-        iconic = $false
+        iconic  = $stillIconic
         enabled = [bool]$win.Current.IsEnabled
-        width  = [int]$r.Width
-        height = [int]$r.Height
-        x      = [int]$r.X
-        y      = [int]$r.Y
+        width   = [int]$r.Width
+        height  = [int]$r.Height
+        x       = [int]$r.X
+        y       = [int]$r.Y
     }
-    $data.texts = $texts.Count
-    $data.edits = $edits.Count
+    $data.textCount = $texts.Count
+    $data.editCount = $edits.Count
+    if ($Full) { $data.texts = @($texts | Sort-Object Y, X | ForEach-Object { [ordered]@{ x = $_.X; y = $_.Y; name = $_.Name } }) }
 
-    Out-Line ('WIN iconic=0 enabled={0} rect={1}x{2} texts={3} edits={4}' -f `
-        [int]$win.Current.IsEnabled, [int]$r.Width, [int]$r.Height, $texts.Count, $edits.Count)
+    Out-Line ('WIN iconic={0} enabled={1} rect={2}x{3} texts={4} edits={5}' -f `
+        [int]$stillIconic, [int]$win.Current.IsEnabled, [int]$r.Width, [int]$r.Height, $texts.Count, $edits.Count)
 
     $panel = Find-Panel $texts
     if (-not $panel) {
@@ -254,20 +263,24 @@ try {
         $buyP = Get-PriceAbove $texts $btns['buy'] 160
         $sellP = Get-PriceAbove $texts $btns['sell'] 160
         $byPos = $false
-        if (-not $buyP -or -not $sellP) {
-            # 有持仓时按钮会改名或消失（空头持仓下就没有「买多」），锚点没了。
-            # 退回「面板按钮行上方那排数字」按 X 排序补，并如实记一条 warning。
+        if (-not $buyP -and -not $sellP) {
+            # 两个锚点都没了（有持仓时按钮会整组改名），才退回「按钮行上方那排数字」按 X 排
             $nums = @($texts | Where-Object {
                 $_.Name -match '^\d+(\.\d+)?$' -and
                 $_.Y -gt ($panel.Pin.Y + 40) -and $_.Y -lt ($panel.Pin.Y + 200) -and
                 $_.X -ge ($panel.Pin.X - 60) -and $_.X -le ($panel.Pin.X + 480)
             } | Sort-Object X)
             if ($nums.Count -ge 2) {
-                if (-not $buyP) { $buyP = $nums[0].Name; $byPos = $true }
-                if (-not $sellP) { $sellP = $nums[1].Name; $byPos = $true }
+                $buyP = $nums[0].Name
+                $sellP = $nums[1].Name
+                $byPos = $true
             }
+        } elseif (-not $buyP -or -not $sellP) {
+            # 只缺一边：不瞎补。补错方向比留空更糟——留空至少看得见"这里没数"
+            $miss = if (-not $buyP) { '买价' } else { '卖价' }
+            $script:missing += ('{0}（对应按钮已改名，无法锚定）' -f $miss)
         }
-        if ($byPos) { $script:warns += '部分买卖价按位置推断（当前持仓下按钮改名，没有名字可锚定）' }
+        if ($byPos) { $script:warns += '买卖价靠位置推断（两个按钮都没了，左右顺序可能不是买左卖右）' }
         if ($buyP -or $sellP) {
             $data.quote = [ordered]@{ buy = $buyP; sell = $sellP }
             Out-Line ('QUOTE buy={0} sell={1}' -f $buyP, $sellP)
@@ -287,17 +300,28 @@ try {
         }
     }
 
-    # 资金
+    # 资金：两段式。先试「标签和值在同一个 Text 节点」，不中再退回「标签节点 + 右边最近的值」。
+    # （WPF 把标签和值渲成两个 Text 很常见，只认第一种会一条都读不到）
     $acctSeen = @{}
     foreach ($t in $texts) {
+        if ($acctSeen.Count -ge 3) { break }
+        $k = $null; $v = $null; $how = $null
         if ($t.Name -match '^(权益|可用资金|资金使用率)[:：]\s*(.+)$') {
+            $k = $Matches[1]; $v = $Matches[2].Trim(); $how = 'inline'
+        } elseif ($t.Name -match '^(权益|可用资金|资金使用率)[:：]?$') {
             $k = $Matches[1]
-            if (-not $acctSeen.ContainsKey($k)) {
-                $acctSeen[$k] = $true
-                $data.account[$k] = $Matches[2].Trim()
-                Out-Line ('ACCT {0}' -f $t.Name)
-            }
+            $near = $texts | Where-Object {
+                $_.Y -eq $t.Y -and $_.X -gt $t.X -and $_.X -le ($t.X + 240) -and
+                $_.Name -match '^[\d.,%+\-]+$'
+            } | Sort-Object X | Select-Object -First 1
+            if ($near) { $v = $near.Name; $how = 'nearby' }
         }
+        if (-not $k -or -not $v) { continue }
+        if ($acctSeen.ContainsKey($k)) { continue }
+        $acctSeen[$k] = $true
+        $data.account[$k] = $v
+        Out-Line ('ACCT {0}: {1}' -f $k, $v)
+        if ($how -eq 'nearby') { $script:warns += ('{0} 是标签和值分开读的，值取自同行右侧最近数字' -f $k) }
     }
 
     # 持仓 / 委托 表：表头 + 行数
@@ -339,7 +363,8 @@ try {
             } else { $i++ }
         }
     }
-    if ($data.indices.Count -eq 0) { $script:warns += '底部指数一条都没读到' }
+    # 「没读到」不等于「有问题」：窗口没最大化时指数本来就抓不全，别写进 warnings 制造疲劳
+    if ($data.indices.Count -eq 0) { $script:missing += '底部指数（窗口可能没最大化，或状态栏被遮）' }
 
     if ($Full) {
         Out-Line '--- ALL TEXTS ---'

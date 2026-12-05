@@ -200,8 +200,12 @@ Register-ScheduledTask -TaskName "ths-deals-archive" -Action $act `
 
 - `at` —— 数据是**几点的**。界面会滞后，十分钟前的持仓不等于现在
 - `rows` —— 读到几行（失败是 `null`，不是 0）
-- `warnings` —— 窗口曾最小化、列名对不上、某行只读到半张表、表格横向滚动过
+- `warnings` —— 会影响结论的事：窗口还原失败、列名对不上、某行只读到半张表、价格靠位置推断
+- `missing` —— 只是"没读到"，不代表出错（指数没抓到、某一边的价锚不到）。**不进 warnings**，免得看多了麻木
 - `-Json` 模式下 **stdout 只有那一个 JSON**，日志一律不进
+
+**最小公共集**（所有脚本都有）：`ok` `at` `source` `windowRestored` `warnings` `missing`。
+其余按脚本补：`position2.ps1` 加 `rows` `columns` `pairing`；`state.ps1` 的数据在 `data` 里。
 
 文本模式也会打一行 `POSITION rows=1 cols=19 at=...`。
 

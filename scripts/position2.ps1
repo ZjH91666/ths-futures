@@ -66,6 +66,7 @@ function New-Meta {
             source         = 'uia:QryPositionControl'
             windowRestored = $script:restored
             warnings       = @($script:warns)
+            missing        = @()
         })
 }
 
