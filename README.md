@@ -160,6 +160,7 @@ Register-ScheduledTask -TaskName "ths-deals-archive" -Action $act `
 ## 给 AI 用：输出约定（三条硬规矩）
 
 这套脚本的第一用途是**给 agent 装眼睛**——让它能回答「我现在什么仓位」。所以输出格式不是随便定的：
+`position2.ps1` 和 `state.ps1` 都支持 `-Json`，走同一个信封。
 
 ### 1.「没有」和「错」必须分得开
 
