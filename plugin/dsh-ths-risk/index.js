@@ -159,19 +159,22 @@ function isLoopback(req) {
   return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1'
 }
 
-// 只回环还不够：你浏览器里随便哪个网页都能向后端发一条"简单请求"
-// （text/plain + no-cors 不会被预检拦住），把 mode 改成 auto。
+// 一道门不够。下面每一条都有它挡不住的东西：
+//   - remoteAddress 回环：反代/隧道（cloudflared、jiuling remote 之类）是从本地回连 127.0.0.1 的，
+//     远程请求的 TCP 源地址**永远是回环**
+//   - Origin 与 Host 同源：隧道访问时两者都等于那个域名，天然相等（自证）
+//   - sec-fetch-site：同源页面发请求就是 same-origin
+//   - 自定义头触发预检：只对**跨源**成立；远程用户打开的就是隧道域名的同源页面，等于没门槛
 //
-// 而 Origin / Host 的同源比较是**自证**的——DNS rebinding 攻击里，攻击者页面和请求 URL
-// 是同一个域名，Origin 与 Host 天然相等；本机跑隧道/反代时 remoteAddress 也还是回环。
-//
-// 真正有效的一道：**要求一个自定义请求头**。跨源请求带自定义头会触发 CORS 预检，
-// 而我们从不下发 Access-Control-Allow-* 头，预检必然失败 → 浏览器根本不会发出真正的请求。
-// 顺带把"任意网页能探测这个端口是否存在"也堵上。
+// 唯一能区分"本机浏览器"和"远方经由隧道"的，是 **Host**：
+// 本机打开设置页 → Host 必然是 127.0.0.1:端口；走隧道 → Host 是域名。
+const LOCAL_HOST_RE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i
 const GUARD_HEADER = 'x-ths-risk'
 
 function isAllowed(req) {
   if (!isLoopback(req)) return false
+  const host = String(req.headers.host || '')
+  if (!LOCAL_HOST_RE.test(host)) return false
   if (req.headers[GUARD_HEADER] !== '1') return false
   const origin = req.headers.origin
   if (origin) {
@@ -249,6 +252,15 @@ export function apply(ctx) {
       }
       try {
         const body = await readBody(req)
+        // 「变紧的方向花力气，变松的方向不设门槛」：
+        // 从 readonly 切到 auto 是最危险的一次点击，如果已经设了口令，就必须带着口令来。
+        const current = await readRisk()
+        if (body && body.mode === 'auto' && current.risk.mode !== 'auto') {
+          const token = String(current.risk.token || '')
+          if (token && String(body.token || '') !== token) {
+            return send(res, 403, { ok: false, error: '切到 auto 需要填对口令（risk.json 里已设 token）' })
+          }
+        }
         const { risk, path, exists, rebuilt, backup } = await serial(() => writeRisk(body))
         return send(res, 200, { ok: true, path, exists, risk, rebuilt, backup })
       } catch (error) {
