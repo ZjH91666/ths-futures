@@ -1,5 +1,11 @@
 # ths-futures
 
+<h3 align="center">⚠️ 仅限模拟盘 / 虚拟盘 ⚠️</h3>
+
+<p align="center"><b>不要用于实盘。错单、爆仓、亏钱、被封号——全部由你自己承担。</b></p>
+
+<p align="center"><img alt="simulation only" src="https://img.shields.io/badge/%E4%BB%85%E9%99%90%E6%A8%A1%E6%8B%9F%E7%9B%98-%E7%A6%81%E6%AD%A2%E5%AE%9E%E7%9B%98-red?style=for-the-badge"></p>
+
 Read the UI state of **同花顺期货通** (THS Futures, `happ.exe`, a WPF client) on Windows via
 UI Automation — positions, fills with fees, equity, quotes. **Read-only: no order code in this repo.**
 
