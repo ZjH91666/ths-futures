@@ -267,7 +267,12 @@ if ($rollEnabled) {
 $trading = if ($AssumeTrading) { $true } else { Test-TradingHours $now }
 $stale = @()
 foreach ($x in $rows) {
-    if ($null -eq $x.QTime) { $stale += ($x.Code + '(无时间戳)'); continue }
+    if ($null -eq $x.QTime) {
+        # 没有时间戳：**非交易时段不算过期**，否则周末/收盘后每条降级行都会进 STALE，
+        # 把下面的 NOTRADING 分支彻底堵死。
+        if ($trading) { $stale += ($x.Code + '(无时间戳)') } else { $script:missing += ($x.Code + ' 源没给时间戳') }
+        continue
+    }
     $age = ($now - $x.QTime).TotalSeconds
     $x | Add-Member -NotePropertyName AgeSec -NotePropertyValue ([int]$age) -Force
     if ($trading -and $age -gt $MaxAgeSec) { $stale += ('{0}({1}s)' -f $x.Code, [int]$age) }
@@ -293,17 +298,22 @@ $maxAge = if ($agesAll.Count -gt 0) { ($agesAll | Measure-Object -Maximum).Maxim
 # 必须**又一致又超过 10 分钟**才算整批停推，否则这个字段会天天是 true。
 $batchStalled = ($uniqTimes.Count -eq 1 -and $rows.Count -gt 1 -and $maxAge -gt 600)
 
-if ($stale.Count -gt 0) {
-    W ('STALE 行情过期: ' + ($stale -join ', '))
+if ($stale.Count -gt 0 -or $batchStalled) {
+    # 「整批停推」必须排在逐条 STALE 前面：
+    # 全部 >10 分钟时逐条也全都 >120 秒，先判 STALE 的话 STALLED 永远打不出来。
+    if ($batchStalled) {
+        W ('STALLED 全部 {0} 个合约都停在 {1}（整批停推：不是收盘就是数据源断了，别当成实时价）' -f $rows.Count, $rows[0].QTime.ToString('HH:mm'))
+        $script:warns += '整批停推（所有合约同一时刻，且已超过 10 分钟）'
+    }
+    if ($stale.Count -gt 0) {
+        W ('STALE 行情过期: ' + ($stale -join ', '))
+    }
 } else {
     $ages = $rows | Where-Object { $null -ne $_.QTime } | ForEach-Object { [int]$_.AgeSec } | Sort-Object
     if ($ages.Count -gt 0) {
         if (-not $trading) {
             # 非交易时段数据本来就停在上一场收盘，说 "FRESH" 是误导
             W ('NOTRADING 非交易时段，不判过期（最新一条 {0}s 前，即上一场收盘）' -f $ages[-1])
-        } elseif ($batchStalled) {
-            W ('STALLED 全部 {0} 个合约都停在 {1}（整批停推：不是收盘就是数据源断了，别当成实时价）' -f $rows.Count, $rows[0].QTime.ToString('HH:mm'))
-            $script:warns += '整批停推（所有合约同一时刻，且已超过 10 分钟）'
         } else {
             W ('FRESH max_age={0}s (阈值 {1}s)' -f $ages[-1], $MaxAgeSec)
         }

@@ -16,7 +16,15 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 . "$PSScriptRoot\common.ps1"
-. "$PSScriptRoot\lib.ps1"
+
+# 只要两个窗口函数。**不 dot-source lib.ps1** —— 那个会编译整套键鼠注入
+# （mouse_event / keybd_event / SetCursorPos），而这个脚本对外宣称"只读、不点鼠标"。
+if (-not ('ThsWin32' -as [type])) {
+    Add-Type -Namespace ThsWin32 -Name Native -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);
+'@
+}
 
 $AE = [System.Windows.Automation.AutomationElement]
 $TS = [System.Windows.Automation.TreeScope]
@@ -24,6 +32,7 @@ $TS = [System.Windows.Automation.TreeScope]
 $script:warns = @()
 $script:missing = @()
 $script:restored = $false
+$script:visError = 0     # 有多少个元素在读属性时抛了异常（读不到 ≠ 不存在）
 
 function Now-At { (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz') }
 
@@ -44,7 +53,12 @@ function Test-Visible($el) {
             El = $el; Name = $el.Current.Name
             X = [int]$r.X; Y = [int]$r.Y; W = [int]$r.Width; H = [int]$r.Height
         }
-    } catch { return $null }
+    } catch {
+        # 元素在界面重绘时会抛 ElementNotAvailableException。
+        # 这条计数很重要：不数的话，"UIA 整体读挂了"和"界面真的没内容"输出一模一样。
+        $script:visError++
+        return $null
+    }
 }
 
 function Get-VisualTexts($win) {
@@ -160,16 +174,16 @@ try {
     $h = $a.Handle
     $win = $a.El
 
-    $wasIconic = [bool][RealIn]::IsIconic($h)
+    $wasIconic = [bool][ThsWin32.Native]::IsIconic($h)
     if ($wasIconic) {
-        [RealIn]::ShowWindow($h, 9) | Out-Null
+        [ThsWin32.Native]::ShowWindow($h, 9) | Out-Null
         Start-Sleep -Milliseconds 900
         $script:restored = $true
         $script:warns += '窗口曾最小化，已尝试还原'
         Out-Line 'WINDOW restored_from_minimized'
     }
     # 还原是「尝试」，不是「成功」——重新问一次，别把"我以为"写进结构化数据
-    $stillIconic = [bool][RealIn]::IsIconic($h)
+    $stillIconic = [bool][ThsWin32.Native]::IsIconic($h)
     if ($wasIconic -and $stillIconic) {
         $script:warns += '还原失败，窗口仍是最小化（读到的可能不全）'
     }
@@ -192,6 +206,18 @@ try {
 
     Out-Line ('WIN iconic={0} enabled={1} rect={2}x{3} texts={4} edits={5}' -f `
         [int]$stillIconic, [int]$win.Current.IsEnabled, [int]$r.Width, [int]$r.Height, $texts.Count, $edits.Count)
+
+    # 「读挂了」和「界面空白」必须分得开
+    if ($script:visError -gt 0) {
+        $script:warns += ('{0} 个元素读取时抛异常（界面在重绘/元素已失效）' -f $script:visError)
+    }
+    if ($texts.Count -eq 0) {
+        if ($script:visError -gt 0) {
+            $script:warns += '一个文本都没读到，且伴随读取异常——这是读取失败，不是界面空白'
+        } else {
+            $script:missing += '一个文本都没读到（窗口可能没内容/被完全遮挡）'
+        }
+    }
 
     $panel = Find-Panel $texts
     if (-not $panel) {

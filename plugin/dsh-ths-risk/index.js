@@ -28,17 +28,18 @@ const HOME = homedir()
 //   4. 本机默认                  F:\同花顺\risk.json
 // 1~4 是「探测」：用第一个**已经存在**的；都不存在就用第一个候选，页面会提示“保存会新建”。
 function getRiskPath() {
+  // 显式指定就无条件用（哪怕还不存在：那是准备新建的路径）
   if (process.env.THS_RISK_FILE) return process.env.THS_RISK_FILE
-  const list = [
-    join(HERE, 'risk.json'),
-    join(HERE, '..', '..', 'risk.json'),
+  // 运行期配置**不放插件包目录**（升级/重装会被覆盖，而且包里放个样例就会被误改）。
+  // 只认这两个"用户自己的"位置。
+  const candidates = [
     join(HOME, 'ths-futures', 'risk.json'),
     'F:\\同花顺\\risk.json',
   ]
-  for (const p of list) {
+  for (const p of candidates) {
     if (existsSync(p)) return p
   }
-  return list[0]
+  return candidates[0]
 }
 
 const DEFAULTS = {
@@ -81,14 +82,7 @@ function coerce(input, base) {
   return out
 }
 
-// 保留文件里所有 _ 开头的说明字段：用户手写的注释不能丢
-function pickComments(raw) {
-  const keep = {}
-  for (const [k, v] of Object.entries(raw || {})) {
-    if (k.startsWith('_')) keep[k] = v
-  }
-  return keep
-}
+// 保留文件里所有 _ 开头的说明字段由 writeRisk 的 {...raw, ...next} 天然保证
 
 async function readRisk() {
   const path = getRiskPath()
@@ -106,10 +100,13 @@ async function readRisk() {
 async function writeRisk(patch) {
   const { raw, risk, path } = await readRisk()
   const next = coerce(patch || {}, risk)
-  const merged = { ...pickComments(raw), ...next, updatedAt: new Date().toISOString().slice(0, 10) }
+  // 以现有文件为基底，只覆盖我们认识的字段——
+  // 不能只保留 _ 注释再把别的键丢掉：脚本可能还在读插件不认识的字段，
+  // 丢一个就可能让闸门退化成"没有限制"。
+  const merged = { ...raw, ...next, updatedAt: new Date().toISOString().slice(0, 10) }
   const text = JSON.stringify(merged, null, 2) + '\n'
   await mkdir(dirname(path), { recursive: true })
-  const tmp = join(dirname(path), `.risk.json.${process.pid}.tmp`)
+  const tmp = join(dirname(path), `.risk.json.${process.pid}.${Date.now()}.tmp`)
   await writeFile(tmp, text, 'utf8')
   await rename(tmp, path)
   return { raw: merged, risk: coerce(merged, DEFAULTS), path, exists: true }
@@ -120,6 +117,24 @@ function isLoopback(req) {
   return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1'
 }
 
+// 只回环还不够：你浏览器里随便哪个网页都能向后端发一条"简单请求"
+// （text/plain + no-cors 不会被预检拦住），把 mode 改成 auto。
+// 所以再卡两道：同源 Origin、以及浏览器的 Sec-Fetch-Site。
+function isAllowed(req) {
+  if (!isLoopback(req)) return false
+  const origin = req.headers.origin
+  if (origin) {
+    try {
+      if (new URL(origin).host !== req.headers.host) return false
+    } catch {
+      return false
+    }
+  }
+  const site = req.headers['sec-fetch-site']
+  if (site === 'cross-site') return false
+  return true
+}
+
 function send(res, code, body) {
   res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
   res.end(JSON.stringify(body))
@@ -128,18 +143,27 @@ function send(res, code, body) {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let buf = ''
+    let dead = false
+    const fail = (err) => {
+      if (dead) return
+      dead = true
+      try { req.destroy() } catch {}
+      reject(err)
+    }
     req.on('data', (c) => {
+      if (dead) return
       buf += c
-      if (buf.length > 64 * 1024) reject(new Error('body too large'))
+      if (buf.length > 64 * 1024) fail(new Error('body too large'))
     })
     req.on('end', () => {
+      if (dead) return
       try {
         resolve(buf ? JSON.parse(buf) : {})
       } catch (error) {
         reject(error)
       }
     })
-    req.on('error', reject)
+    req.on('error', (e) => fail(e))
   })
 }
 
@@ -162,12 +186,17 @@ export function apply(ctx) {
     )
 
   route('/dsh-ths/risk', async (req, res) => {
-    if (!isLoopback(req)) return send(res, 403, { ok: false, error: '只允许本机访问' })
+    if (!isAllowed(req)) return send(res, 403, { ok: false, error: '拒绝：只允许本机同源页面' })
     if (req.method === 'GET') {
       const { risk, path, exists } = await readRisk()
       return send(res, 200, { ok: true, path, exists, risk })
     }
     if (req.method === 'POST') {
+      // 写操作额外要求 JSON content-type：跨站"简单请求"发不了这个类型
+      const ctype = String(req.headers['content-type'] || '')
+      if (!ctype.includes('application/json')) {
+        return send(res, 415, { ok: false, error: '写操作要求 content-type: application/json' })
+      }
       try {
         const body = await readBody(req)
         const { risk, path, exists } = await writeRisk(body)
