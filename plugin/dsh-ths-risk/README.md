@@ -63,4 +63,10 @@ plugin_manager install_bundle target=F:\ths-futures\plugin\dsh-ths-risk
 
 ## 安全
 
-`mode=auto` 意味着脚本可以在没人确认时开仓。建议同时填一个口令，这样只有知道口令的调用才能真下单。
+`mode=auto` 意味着脚本可以在没人确认时开仓。所以：
+
+- **切到 `auto` 必须先设口令**。默认 `token` 是空的，而空口令**不允许**切 auto——否则这道保护一开始就是关着的。（这也堵死一条链：文件被写坏 → token 回落成空 → 免密切 auto。）
+- **口令不回显**：GET / POST 都只返回 `tokenSet: true/false`。页面上留空 = 不改动。
+- **不能通过接口清空口令**（先清空再切 auto 是一步绕过），要清空请直接改 `risk.json`。
+- **只有本机 Host 能访问**：`Host` 必须是 `127.0.0.1` / `localhost` / `[::1]`。反代、隧道从本机回连时 `remoteAddress` 永远是回环，只有 Host 能区分"本机浏览器"和"远方经隧道"。⚠️ 若隧道把 Host 改写成 `127.0.0.1:端口`（`httpHostHeader`、`proxy_set_header Host`），这道防线会失效——看你的隧道配置。
+- 文件坏了是**可恢复状态**：GET 报 `parseError`，POST 会先把残骸备份成 `.broken-<时间戳>` 再按默认值重建。
