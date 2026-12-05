@@ -104,17 +104,6 @@ function Find-EditBelow($edits, $label) {
     return $cand[0]
 }
 
-function Read-TextNear($texts, $x, $y, $maxDist) {
-    $best = $null; $bestD = 1e9
-    foreach ($t in $texts) {
-        if ($t.Name -eq '') { continue }
-        $d = [math]::Sqrt([math]::Pow($t.X - $x, 2) + [math]::Pow($t.Y - $y, 2))
-        if ($d -lt $bestD) { $bestD = $d; $best = $t }
-    }
-    if ($null -eq $best -or $bestD -gt $maxDist) { return '' }
-    return $best.Name
-}
-
 # 买价/卖价：锚定在「买多」「卖空」按钮**正上方**的数字，而不是"区域内前两个数字"。
 # （那个矩形里还会落着涨跌幅、昨结算、均价，一混进来买卖价就悄悄对调了）
 function Get-PriceAbove($texts, $btn, $maxDy) {
@@ -213,9 +202,17 @@ try {
         $eLots = Find-EditBelow $edits $panel.Lots
         $ePrice = Find-EditBelow $edits $panel.Price
 
-        $code = if ($ePin) { $ePin.Value } else { '?' }
-        $lots = if ($eLots) { $eLots.Value } else { '?' }
-        $price = if ($ePrice) { $ePrice.Value } else { '?' }
+        # Edit 里可能是**占位文字**（实测价格框会显示「最新价」三个字），不能原样当数据给出去
+        $codeRaw = if ($ePin) { [string]$ePin.Value } else { '' }
+        $lotsRaw = if ($eLots) { [string]$eLots.Value } else { '' }
+        $priceRaw = if ($ePrice) { [string]$ePrice.Value } else { '' }
+        $code = if ($codeRaw -match '^[A-Za-z]+\d+$') { $codeRaw } elseif ($codeRaw -eq '') { '?' } else { '' }
+        $lots = if ($lotsRaw -match '^\d+$') { $lotsRaw } else { '' }
+        $price = if ($priceRaw -match '^\d+(\.\d+)?$') { $priceRaw } else { '' }
+        if ($codeRaw -and $code -eq '') { $script:missing += ('面板品种框里是提示文字「{0}」，不是合约' -f $codeRaw) }
+        if ($priceRaw -and $price -eq '') { $script:missing += ('面板价格框里是提示文字「{0}」，不是数字' -f $priceRaw) }
+        if ($lotsRaw -and $lots -eq '') { $script:missing += ('面板手数框里是提示文字「{0}」' -f $lotsRaw) }
+
         $data.panel = [ordered]@{ code = $code; lots = $lots; price = $price }
         Out-Line ('PANEL code={0} lots={1} price={2}' -f $code, $lots, $price)
 

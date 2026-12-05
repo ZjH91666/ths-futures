@@ -29,7 +29,7 @@ you directly (per-fill price and commission, position cost basis).
 1. **只在虚拟盘（模拟盘）里用。** 这套工具是为模拟盘写的，**不要用于实盘**。非要试实盘：先用模拟盘跑满一周、每次自己核对数据，盈亏与合规责任全部由你承担。完整条款见 [DISCLAIMER.md](DISCLAIMER.md)。
 2. **只读** —— 这个仓库里没有下单、没有止损、没有撤单的代码。
 3. **窗口不能最小化** —— 最小化时 UIA 读出来是残数据，比不读更危险。
-4. **`position.ps1` 会动鼠标** —— 右键持仓行 → 打开/关闭止损对话框，跑的时候别动鼠标。
+4. **读持仓默认用 `position2.ps1`**（纯 UIA，不动鼠标）；`position.ps1` 会右键并开关止损对话框，只在需要**最新价**时用，跑的时候别动鼠标。
 5. **不构成投资建议** —— 期货有高风险，可能损失全部本金。
 6. **界面版本一变就可能失效** —— 失效是安全的（找不到元素 / 行数为 0），不会误操作。
 
@@ -69,9 +69,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\state.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\quotes.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deals.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deals.ps1 -Csv    # 存档为 csv
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1 -Json
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position2.ps1     # 持仓（默认用这个）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1      # 只在要最新价时
 ```
+
+四个入口都支持 `-Json`，给程序/ai 读。
 
 ## 能读什么
 
@@ -79,8 +81,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1 -Json
 |---|---|---|
 | `state.ps1` | 账户权益/可用、下单面板、持仓表行数、底部指数 | 只读 |
 | `quotes.ps1` | 12 个合约行情（新浪→东财兜底）、主力换月检测、过期判定 | 完全不碰 |
-| `deals.ps1` | 成交明细：时间/合约/买卖/开平/**成交价**/**手续费**/手数 | 只切页签 |
-| `position.ps1` | 持仓全貌：合约/方向/手数/成本/盈亏/最新价 | **右键 + 开关对话框** |
+| `deals.ps1` | 成交明细：时间/合约/买卖/开平/**成交价**/**手续费**/手数 | 切页签（UIA，不点坐标） |
+| `position2.ps1` | 持仓全貌：合约/方向/手数/成本/浮盈/保证金/资金占比（19 列） | **纯 UIA，不动鼠标** |
+| `position.ps1` | 同上，多一个**最新价** | 右键 + 开关止损对话框 |
 
 ## 不能做什么
 

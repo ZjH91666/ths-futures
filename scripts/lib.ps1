@@ -1,5 +1,12 @@
 ﻿# 真输入库:抢前台 + 真鼠标点 + 最小化
 # 依赖 common.ps1 的 Get-AppWindow
+#
+# ⚠️ 这个文件会编译整套键鼠注入（mouse_event / keybd_event / SetCursorPos）。
+#    只想用窗口操作（IsIconic / ShowWindow）的脚本别 dot-source 它，自己 Add-Type 那两个函数就行
+#    ——position2.ps1 就是这么做的，它宣称"不动鼠标"。
+#
+# 类型只注册一次：同一个 PowerShell 会话里重复 dot-source 也不会炸。
+if (-not ('RealIn' -as [type])) {
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -58,6 +65,8 @@ public class RealIn {
     }
 }
 '@
+}
+if (-not ('RealIn' -as [type])) { throw 'RealIn 类型编译失败，键鼠操作不可用' }
 [RealIn]::SetProcessDPIAware() | Out-Null
 
 function Focus-App {
