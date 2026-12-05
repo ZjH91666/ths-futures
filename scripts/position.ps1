@@ -1,14 +1,19 @@
-﻿# position.ps1 —— 持仓快照（合约/方向/成本/手数/盈亏）
+﻿# position.ps1 —— 持仓快照（合约/方向/成本/手数/盈亏 + 最新价）
 #
-# 为什么这么绕：持仓表 QryPositionControl 的行是自绘，UIA 读不到单元格。
-# 但右键某行 → 止损止盈 → 设置止损单 的对话框里，**有这一行的完整信息**：
-#   合约、方向、可用/持仓、成本价、盈亏、最新价
-# 所以逐行右键读一遍再取消，就是"程序化的持仓全貌"。
+# 为什么这么绕：这个版本走的是「右键持仓行 → 止损止盈 → 设置止损单 → 读对话框 → 取消」，
+# 好处是对话框里有**最新价**，代价是每行 3~5 秒、而且会动鼠标。
+#
+# ⚠️ 如果只是要持仓（不需要最新价），用 position2.ps1：纯 UIA、毫秒级、不动鼠标。
+#    2026-12-06 更正：持仓表的行其实是 DataItem，能直接读，不用右键。
 #
 # 用法：
 #   powershell -File position.ps1
 #   powershell -File position.ps1 -Json      # 机器可读
-param([switch]$Json)
+#   powershell -File position.ps1 -Force     # 跳过"鼠标正在动"的检查
+param(
+    [switch]$Json,
+    [switch]$Force
+)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -52,6 +57,27 @@ function Close-Dialog($win, $bc) {
     Click-Real ([int]($c.X + $c.Width / 2)) ([int]($c.Y + $c.Height / 2))
     Start-Sleep -Milliseconds 700
     return $true
+}
+
+# ---------- 鼠标空闲检查 ----------
+# 这个脚本要右键持仓行、开关止损对话框。你要是正在动鼠标，会抢焦点、点错地方。
+# 所以先看系统空闲时间：小于 1.5 秒就等一等，一直不停就拒绝跑。
+if (-not $Force) {
+    $idle0 = Get-UserIdleMs
+    if ($idle0 -lt 1500) {
+        'WAIT 检测到正在动鼠标（{0}ms 前还有输入），等它停下来…' -f $idle0
+        $settled = $false
+        for ($w = 0; $w -lt 16; $w++) {
+            Start-Sleep -Milliseconds 250
+            if ((Get-UserIdleMs) -ge 1500) { $settled = $true; break }
+        }
+        if (-not $settled) {
+            'ERR:MOUSE_BUSY 鼠标/键盘一直没停，拒绝运行（这一步会右键持仓行）'
+            'ERR 停手一下再跑；或者改用不动鼠标的 position2.ps1；确要强行跑加 -Force'
+            exit 8
+        }
+        'OK 鼠标已停 {0}ms，继续' -f (Get-UserIdleMs)
+    }
 }
 
 # ---------- 窗口 ----------

@@ -3,20 +3,47 @@
 // 只做一件事：把同花顺期货通的下单闸门配置文件（risk.json）暴露成一个设置页能读写的小接口。
 // 真正的拦截逻辑在 risk.ps1 里，这个插件不参与下单，只负责“改闸门”。
 //
-//   GET  /dsh-ths/risk   → { ok, path, risk }
-//   POST /dsh-ths/risk   → { ok, path, risk }   合并保存，保留文件里的 _注释 字段
+//   GET  /dsh-ths/risk   → { ok, path, exists, risk }
+//   POST /dsh-ths/risk   → { ok, path, exists, risk }   合并保存，保留文件里的 _注释 字段
 //
 // 安全：只接受本机回环地址。手机远程连过来的页面改不了闸门。
 
-import { readFile, writeFile, rename } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { homedir } from 'node:os'
 
 export const name = 'ths-risk'
 export const inject = ['webServer']
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const RISK_PATH = process.env.THS_RISK_FILE || 'F:\\同花顺\\risk.json'
+const HOME = homedir()
+
+// risk.json 按这个顺序找，第一个存在的就用它；都不存在就用第一个候选（会报 missing）。
+//   1. 环境变量 THS_RISK_FILE
+//   2. 插件包同目录              <package>/risk.json
+//   3. 仓库根                    <repo>/risk.json        （包在 <repo>/plugin/dsh-ths-risk）
+//   4. 用户主目录                ~/ths-futures/risk.json
+//   5. 本机默认                  F:\同花顺\risk.json
+// 这样别人 clone 下来不会第一眼就踩“写死 F 盘”。
+function candidates() {
+  const out = []
+  if (process.env.THS_RISK_FILE) out.push(process.env.THS_RISK_FILE)
+  out.push(join(HERE, 'risk.json'))
+  out.push(join(HERE, '..', '..', 'risk.json'))
+  out.push(join(HOME, 'ths-futures', 'risk.json'))
+  out.push('F:\\同花顺\\risk.json')
+  return out
+}
+
+function getRiskPath() {
+  const list = candidates()
+  for (const p of list) {
+    if (existsSync(p)) return p
+  }
+  return list[0]
+}
 
 const DEFAULTS = {
   mode: 'readonly',
@@ -68,24 +95,28 @@ function pickComments(raw) {
 }
 
 async function readRisk() {
+  const path = getRiskPath()
   let raw = {}
+  let exists = true
   try {
-    raw = JSON.parse(await readFile(RISK_PATH, 'utf8'))
+    raw = JSON.parse(await readFile(path, 'utf8'))
   } catch (error) {
-    if (error && error.code !== 'ENOENT') throw error
+    if (error && error.code === 'ENOENT') exists = false
+    else throw error
   }
-  return { raw, risk: coerce(raw, DEFAULTS) }
+  return { raw, risk: coerce(raw, DEFAULTS), path, exists }
 }
 
 async function writeRisk(patch) {
-  const { raw, risk } = await readRisk()
+  const { raw, risk, path } = await readRisk()
   const next = coerce(patch || {}, risk)
   const merged = { ...pickComments(raw), ...next, updatedAt: new Date().toISOString().slice(0, 10) }
   const text = JSON.stringify(merged, null, 2) + '\n'
-  const tmp = join(dirname(RISK_PATH), `.risk.json.${process.pid}.tmp`)
+  await mkdir(dirname(path), { recursive: true })
+  const tmp = join(dirname(path), `.risk.json.${process.pid}.tmp`)
   await writeFile(tmp, text, 'utf8')
-  await rename(tmp, RISK_PATH)
-  return { raw: merged, risk: coerce(merged, DEFAULTS) }
+  await rename(tmp, path)
+  return { raw: merged, risk: coerce(merged, DEFAULTS), path, exists: true }
 }
 
 function isLoopback(req) {
@@ -137,14 +168,14 @@ export function apply(ctx) {
   route('/dsh-ths/risk', async (req, res) => {
     if (!isLoopback(req)) return send(res, 403, { ok: false, error: '只允许本机访问' })
     if (req.method === 'GET') {
-      const { risk } = await readRisk()
-      return send(res, 200, { ok: true, path: RISK_PATH, risk })
+      const { risk, path, exists } = await readRisk()
+      return send(res, 200, { ok: true, path, exists, risk })
     }
     if (req.method === 'POST') {
       try {
         const body = await readBody(req)
-        const { risk } = await writeRisk(body)
-        return send(res, 200, { ok: true, path: RISK_PATH, risk })
+        const { risk, path, exists } = await writeRisk(body)
+        return send(res, 200, { ok: true, path, exists, risk })
       } catch (error) {
         return send(res, 400, { ok: false, error: String((error && error.message) || error) })
       }

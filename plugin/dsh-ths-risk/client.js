@@ -122,6 +122,10 @@ window.__ModuleLoader__.load({
             }
             setRisk(j.risk)
             setPath(j.path || '')
+            if (j.exists === false) {
+              setIsErr(false)
+              setMsg('没找到 risk.json，保存会在下面这个路径新建一份：' + (j.path || ''))
+            }
           })
           .catch((e) => {
             setIsErr(true)
