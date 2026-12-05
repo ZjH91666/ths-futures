@@ -58,7 +58,11 @@ function Close-Dialog($win, $bc) {
 $a = Get-AppWindow
 if (-not $a) { 'ERR:NO_WINDOW'; exit 1 }
 $win = $a.El
-if ([RealIn]::IsIconic($a.Handle)) { [RealIn]::ShowWindow($a.Handle, 9) | Out-Null; Start-Sleep -Milliseconds 900 }
+if ([RealIn]::IsIconic($a.Handle)) {
+    'WINDOW 窗口是最小化的，正在自动还原…'
+    [RealIn]::ShowWindow($a.Handle, 9) | Out-Null
+    Start-Sleep -Milliseconds 900
+}
 Focus-App $a.Handle | Out-Null
 Start-Sleep -Milliseconds 400
 

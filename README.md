@@ -33,12 +33,14 @@ you directly (per-fill price and commission, position cost basis).
 
 ## 为什么值得存在
 
-同花顺期货通没有开放的个人 API 通道可用（官方 API 需申请与权限），且它的**持仓表、损盈单行是自绘控件**，
-常规自动化工具（UIA 树、截图 OCR）都拿不到结构化数据。这套脚本从 Windows UI Automation 的**文字层**读：
+同花顺期货通没有开放的个人 API 通道，而且常规手段（截图 OCR、按坐标点）很难稳定拿到表格数据。
+这套脚本从 Windows UI Automation 的**文字层**读：
 
 - **成交表** `QryTradeControl` 是标准 WPF DataGrid → 每笔的时间/合约/买卖/开平/**成交价**/**手续费**/手数都能读
-- **持仓表**是自绘 → 绕道「右键持仓行 → 止损止盈 → 设置止损单 → 读对话框 → 取消」，从对话框里取到该行的合约/方向/成本/盈亏/最新价
+- **持仓表** `QryPositionControl` 的行是 `DataItem`、单元格是 `ControlType.Custom`、`Name` 就是显示文本 → 19 列全可读（成本、浮盈、保证金、资金占比…），**不需要右键、不移动鼠标**
 - **行情**走新浪（主）→ 东方财富（备），不依赖客户端自选表（那是位图）
+
+持仓有两条路：`position2.ps1` 纯 UIA，毫秒级、不动鼠标（没有最新价）；`position.ps1` 走右键止损对话框，慢且有鼠标动作，但能拿到最新价。
 
 ## 安装
 
@@ -97,6 +99,38 @@ plugin_manager install_bundle target=<本仓库>\plugin\dsh-ths-risk
 
 详见 [plugin/dsh-ths-risk/README.md](plugin/dsh-ths-risk/README.md)。
 
+## 想定时跑？自己挂调度
+
+这个仓库只提供脚本，**不含任何调度**。要让它在固定时点自己跑，得在外面挂：
+
+**DSH 里**（定时把 agent 叫醒，再由它去调脚本）：
+
+```
+schedule_create title="盘中看持仓" target=this_session rrule="DTSTART;TZID=Asia/Shanghai:20261207T090500\nRRULE:FREQ=DAILY"
+  prompt="跑 position2.ps1 和 quotes.ps1，把持仓和行情读出来"
+```
+
+**Windows 任务计划**（完全不依赖 DSH）：
+
+```powershell
+$act = New-ScheduledTaskAction -Execute "powershell.exe" `
+  -Argument '-NoProfile -ExecutionPolicy Bypass -File "F:\ths-futures\scripts\deals.ps1" -Csv'
+Register-ScheduledTask -TaskName "ths-deals-archive" -Action $act `
+  -Trigger (New-ScheduledTaskTrigger -Daily -At "14:50")
+```
+
+**脚本自己不会醒，谁叫它它才动。**
+
+## 一条实战经验：界面是真相，本地账本是存档
+
+别把读到的数据当权威存档来用，也别指望客户端会替你留着：
+
+- **成交表会被刷**：实测一笔 200 手的交易，过一两小时再看，只剩 1 条
+- **本地记账不可信**：下单瞬间抓的权益快照，平仓后可能显示 delta=0，而实际已经变了
+
+所以正确姿势是：**要数据就读界面**（`deals.ps1` / `position2.ps1`），**要历史就定时 `-Csv` 存档**。
+反过来（信任本地文件、把界面当补充）会踩坑。
+
 ## 前提
 
 - Windows + 同花顺期货通已启动并登录
@@ -110,8 +144,8 @@ plugin_manager install_bundle target=<本仓库>\plugin\dsh-ths-risk
 | 控件 | 能读吗 | 原因 |
 |---|---|---|
 | 成交表 `QryTradeControl` | ✅ 单元格有值 | 标准 WPF DataGrid |
-| 持仓表 `QryPositionControl` | ❌ 只有列头 | 行是自绘 |
-| 损盈单 `QryStopOrderWidget` | ❌ 只有行数 | 行是自绘 |
+| 持仓表 `QryPositionControl` | ✅ 行是 `DataItem`，单元格 `Name` 是显示文本 | 2026-12-06 实测更正 |
+| 损盈单 `QryStopOrderWidget` | ❌ 只有行数 | 这个才是真自绘 |
 | 自选表 | ❌ 零节点 | 整块位图 |
 
 **2. 期货和期权的止损对话框不一样**：期权 `最新价：78.0` 连写，期货 `最新价：` + `10920` 两段。

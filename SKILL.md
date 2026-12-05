@@ -19,14 +19,15 @@ description: "读同花顺期货通（PC 客户端）的状态：持仓全貌、
 - **Windows PowerShell 5.1**（不是 pwsh 7；脚本是 UTF-8 with BOM，pwsh 也能跑但没测）
 - 窗口不必在前台，但**不能最小化**（最小化时 UIA 读不到）
 
-## 四个脚本
+## 五个脚本
 
 | 脚本 | 读什么 | 要不要碰窗口 |
 |---|---|---|
 | `state.ps1` | 账户权益/可用、下单面板、持仓表行数、底部指数 | 只读 |
 | `quotes.ps1` | 12 个合约行情（新浪→东财兜底）、主力合约检测 | 完全不碰 |
 | `deals.ps1` | 成交明细：时间/合约/买卖/开平/**成交价**/**手续费**/手数 | 只切页签 |
-| `position.ps1` | 持仓全貌：合约/方向/持仓/成本/盈亏/最新价 | **会右键+开关对话框** |
+| `position2.ps1` | 持仓全貌（纯 UIA）：合约/方向/持仓/成本/浮盈/保证金/资金占比 | **不动鼠标** |
+| `position.ps1` | 同上，但走右键对话框，多一个**最新价** | 会右键+开关对话框 |
 
 ## 用法
 
@@ -35,8 +36,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\state.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\quotes.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deals.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deals.ps1 -Csv    # 存档
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1 -Json
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position2.ps1     # 首选：毫秒、不动鼠标
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position2.ps1 -Json
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1      # 需要最新价时才用
 ```
 
 ## 关键实现说明（改代码前必读）
@@ -46,12 +48,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1 -Json
 | 控件 | 能读吗 | 原因 |
 |---|---|---|
 | 成交表 `QryTradeControl` | ✅ 单元格有值 | 标准 WPF DataGrid |
-| 持仓表 `QryPositionControl` | ❌ 只有列头 | 行是自绘 |
-| 损盈单 `QryStopOrderWidget` | ❌ 只有行数 | 行是自绘 |
+| 持仓表 `QryPositionControl` | ✅ **行是 `DataItem`**，单元格是 `ControlType.Custom`，`Name` 就是显示文本 | 2026-12-06 更正：之前以为行是自绘、只能读列头，是**错的** |
+| 损盈单 `QryStopOrderWidget` | ❌ 只有行数 | 这个才是真的自绘 |
 | 自选表 | ❌ 零节点 | 整块位图 |
 
-`position.ps1` 绕开自绘的办法：**右键持仓行 → 止损止盈 → 设置止损单 → 读对话框 → 点取消**。
-对话框里有那一行的完整信息（合约/方向/可用持仓/成本价/盈亏/最新价）。
+**持仓两条路，按需选：**
+
+| 脚本 | 怎么读 | 速度 | 动鼠标 | 有最新价 |
+|---|---|---|---|---|
+| `position2.ps1` | 纯 UIA 遍历 `DataItem` | 毫秒 | ❌ 不动 | ❌ 没有（用 `quotes.ps1`） |
+| `position.ps1` | 右键持仓行 → 止损止盈 → 设置止损单 → 读对话框 → 点取消 | 每行 3~5 秒 | ✅ 会动 | ✅ 有 |
+
+`position2.ps1` 还能顺带读到老版本读不到的东西：保证金、资金占比、逐笔浮盈、浮盈比例、持仓均价、盯市浮盈、交易类型。
 
 **2. 期货和期权的对话框不一样**
 
@@ -86,7 +94,8 @@ $sel.Select()
 
 - 左上自选表的行情行（整块位图，Ctrl+A/Ctrl+C 也复制不出来）
 - K 线、五档
-- 持仓表/损盈单的行内容（自绘）
+- **损盈单**的行内容（这个是真自绘，只能读到行数）
+- 持仓的「最新价」（`position2.ps1` 没有这列，要就跑 `quotes.ps1` 或老的 `position.ps1`）
 - 历史成交（列表有上限，过了就没了）
 
 ## 这个包不包含什么

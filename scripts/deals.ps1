@@ -1,7 +1,14 @@
 ﻿# deals.ps1 —— 读成交明细（真实成交价 + 单笔手续费）
 #
 # 为什么能读：成交表 QryTradeControl 是标准 DataGrid，单元格有可读值。
-# （对比：持仓表 QryPositionControl 的行是自绘，读不到——两回事）
+# （持仓表 QryPositionControl 也能读，行是 DataItem、单元格 Name 是显示文本；
+#   真正读不到行内容的只有损盈单 QryStopOrderWidget）
+#
+# ★ 为什么要「读界面」而不是「记本地账」：
+#   1. 成交表会被刷——实测一笔 200 手的交易，过一两小时再看只剩 1 条。
+#      所以历史只能靠自己定时 -Csv 存档，别指望客户端替你留着。
+#   2. 本地账本不可信——下单瞬间抓的权益快照，平仓后可能显示 delta=0 而实际已变。
+#   结论：**界面是真相，本地文件只是存档**。要数据就读界面，要历史就定时存档。
 #
 # 列索引实测映射（2026-12-05 夜盘）：
 #   c0 账号  c1 成交编号  c2 时间  c3 品种  c4 合约  c5 买卖  c6 开平
@@ -28,7 +35,11 @@ $TS = [System.Windows.Automation.TreeScope]
 $a = Get-AppWindow
 if (-not $a) { 'ERR:NO_WINDOW'; exit 1 }
 $win = $a.El
-if ([RealIn]::IsIconic($a.Handle)) { [RealIn]::ShowWindow($a.Handle, 9) | Out-Null; Start-Sleep -Milliseconds 900 }
+if ([RealIn]::IsIconic($a.Handle)) {
+    'WINDOW 窗口是最小化的，正在自动还原…'
+    [RealIn]::ShowWindow($a.Handle, 9) | Out-Null
+    Start-Sleep -Milliseconds 900
+}
 Focus-App $a.Handle | Out-Null
 Start-Sleep -Milliseconds 400
 
