@@ -26,7 +26,7 @@ Add-Type -AssemblyName UIAutomationTypes
 
 # 只要两个窗口函数。不 dot-source lib.ps1 —— 那个会把整套键鼠注入（mouse_event / keybd_event）都编译进来，
 # 这个脚本宣称"不动鼠标"，就别把那些东西带进来。
-if (-not ('ThsWin32' -as [type])) {
+if (-not ('ThsWin32.Native' -as [type])) {
     Add-Type -Namespace ThsWin32 -Name Native -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);
@@ -44,6 +44,7 @@ $EXPECTED_COLUMNS = @(
 )
 
 $script:warns = @()
+$script:missing = @()
 $script:restored = $false
 
 function Now-At { (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz') }
@@ -66,7 +67,7 @@ function New-Meta {
             source         = 'uia:QryPositionControl'
             windowRestored = $script:restored
             warnings       = @($script:warns)
-            missing        = @()
+            missing        = @($script:missing)
         })
 }
 
@@ -145,11 +146,25 @@ if ($cols.Count -eq 0) { Emit-Fail 'NO_COLUMNS' '持仓表在，但列头一个�
 $gotNames = @($cols | ForEach-Object { $_.Name })
 if (($gotNames -join '|') -ne ($EXPECTED_COLUMNS -join '|')) {
     $script:warns += ('列名/列数与预期不符——预期 [{0}]，实际 [{1}]' -f ($EXPECTED_COLUMNS -join ','), ($gotNames -join ','))
+    # 少一列/改个名，那列的值会静默落空——得让调用方知道缺了什么
+    $missingCols = @($EXPECTED_COLUMNS | Where-Object { $gotNames -notcontains $_ })
+    if ($missingCols.Count -gt 0) { $script:missing += ('持仓表缺列：' + ($missingCols -join '、')) }
 }
 
 # ---------- 行 ----------
 $dc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)
 $items = @($pos.FindAll($TS::Descendants, $dc))
+
+# 行虚拟化检测：GridPattern 说有几行，但实体化的 DataItem 更少 —— 说明只读到了可见部分
+$declaredRows = $null
+try {
+    $gridP = $null
+    if ($pos.TryGetCurrentPattern([System.Windows.Automation.GridPattern]::Pattern, [ref]$gridP)) { $declaredRows = $gridP.Current.RowCount }
+} catch { }
+if ($null -ne $declaredRows -and $items.Count -lt $declaredRows) {
+    $script:warns += ('表格声明 {0} 行，实际只取到 {1} 个行对象——可能只读到可见部分（行虚拟化）' -f $declaredRows, $items.Count)
+    $script:missing += '可能有被虚拟化隐藏的持仓行'
+}
 
 $out = @()
 $idx = 0
@@ -171,7 +186,13 @@ foreach ($it in $items) {
     $row = [ordered]@{ row = $idx }
     $filled = 0
     foreach ($c in $cols) {
-        $hit = @($cells | Where-Object { $_.X -ge ($c.X - 4) -and $_.X -lt ($c.X + $c.W) } | Sort-Object X)
+        # 按「单元格中心离列头中心最近」归属，而不是 X 区间包含：
+        # 区间法在列交界处有重叠带（下界放宽 4px、上界严格），同一个值会被左右两列各认领一次；
+        # 右对齐的数值列，单元格 X 还会比列头右移几十像素，宽度一变就跨列。
+        $cx = $c.X + $c.W / 2.0
+        $hit = @($cells |
+                Where-Object { [math]::Abs(($_.X + $_.W / 2.0) - $cx) -le ($c.W / 2.0 + 8) } |
+                Sort-Object { [math]::Abs(($_.X + $_.W / 2.0) - $cx) })
         $v = if ($hit.Count -gt 0) { $hit[0].Name } else { '' }
         if ($v -ne '') { $filled++ }
         $row[$c.Name] = $v

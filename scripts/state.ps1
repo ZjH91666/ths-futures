@@ -19,7 +19,7 @@ Add-Type -AssemblyName UIAutomationTypes
 
 # 只要两个窗口函数。**不 dot-source lib.ps1** —— 那个会编译整套键鼠注入
 # （mouse_event / keybd_event / SetCursorPos），而这个脚本对外宣称"只读、不点鼠标"。
-if (-not ('ThsWin32' -as [type])) {
+if (-not ('ThsWin32.Native' -as [type])) {
     Add-Type -Namespace ThsWin32 -Name Native -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);

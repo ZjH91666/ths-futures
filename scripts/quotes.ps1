@@ -27,6 +27,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# stdout 强制 UTF-8（中文 Windows 默认 936），否则 -Json 里的中文按 GBK 字节出去
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
+
 # 行情档案默认写到用户数据目录，不写进脚本目录：
 # 装进 Program Files 之类只读位置时，写脚本目录会直接失败。
 if (-not $OutDir) {

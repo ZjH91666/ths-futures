@@ -1,4 +1,9 @@
-﻿# 公共:找同花顺期货通的窗口 + 切底部页签
+﻿# 公共:找同花顺期货通的窗口 + 切页签
+#
+# stdout 强制 UTF-8：中文 Windows 默认代码页 936，-Json 里的中文（品种、交易类型）会变成
+# GBK 字节，按 UTF-8 解析的调用方直接乱码或解析失败。放在这里，dot-source 的脚本都能吃到。
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
+
 # 不依赖 MainWindowTitle(它会瞬时变空),直接按 PID 找 UIA 顶层窗口
 function Get-AppWindow {
     $p = Get-Process happ -ErrorAction SilentlyContinue | Select-Object -First 1
