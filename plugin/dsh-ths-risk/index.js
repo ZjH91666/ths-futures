@@ -266,14 +266,30 @@ export function apply(ctx) {
         if (current.risk.token && body && Object.prototype.hasOwnProperty.call(body, 'token') && String(body.token) === '') {
           return send(res, 403, { ok: false, error: '不能通过接口清空口令（那等于放开闸门）；要清空请直接改 risk.json' })
         }
+        // 「变松的方向要花力气」：从 readonly 切 auto 是最危险的一次点击。
+        // 默认 token 是空串——**空口令不许切**，否则这条保护一开始就是关着的。
+        // （顺带堵死另一条链：文件被写坏 → readRisk 回落 DEFAULTS → token='' → 免密切 auto。）
         if (body && body.mode === 'auto' && current.risk.mode !== 'auto') {
           const token = String(current.risk.token || '')
-          if (token && String(body.token || '') !== token) {
-            return send(res, 403, { ok: false, error: '切到 auto 需要填对口令（risk.json 里已设 token）' })
+          if (!token) {
+            return send(res, 403, { ok: false, error: '切到 auto 之前必须先设置口令（token）' })
+          }
+          if (String(body.token || '') !== token) {
+            return send(res, 403, { ok: false, error: '口令不对' })
           }
         }
-        const { risk, path, exists, rebuilt, backup } = await serial(() => writeRisk(body))
-        return send(res, 200, { ok: true, path, exists, risk, rebuilt, backup })
+        const result = await serial(() => writeRisk(body))
+        // 响应也要脱敏：只脱 GET 不脱 POST，存一次口令又明文回到页面上了
+        const { token: _omit, ...safeRisk } = result.risk
+        return send(res, 200, {
+          ok: true,
+          path: result.path,
+          exists: result.exists,
+          risk: safeRisk,
+          tokenSet: Boolean(_omit),
+          rebuilt: result.rebuilt,
+          backup: result.backup,
+        })
       } catch (error) {
         return send(res, 400, { ok: false, error: String((error && error.message) || error) })
       }
