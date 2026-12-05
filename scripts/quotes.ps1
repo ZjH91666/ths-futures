@@ -1,0 +1,277 @@
+﻿# 自选表行情 —— 绕开自绘表格
+# 权威源规则（重要）：
+#   本脚本只给「看方向」的眼睛。**下单、判断能不能成交，必须回到 app 的盘口**，
+#   快市里两个源能差一两个 tick，拿新浪价去挂单会挂在那儿不成交。
+# 实现：
+#   1) 双源：新浪为主，东财 push2 兜底；-Source 可强制单源；都失败 -> ERR（绝不静默）
+#   2) 过期判定：交易时段内行情时间落后当前时间超过 -MaxAgeSec 秒 -> STALE 报警
+#   3) 落盘：每次追加一行到 data\quotes-YYYYMMDD.csv
+#   4) 主力检测：同品种向后取 -RollMonths 个月，按持仓量 OI 选最大；换月打 ROLL 提示
+# 用法:
+#   powershell -File quotes.ps1
+#   powershell -File quotes.ps1 -Codes AU2702,AG2702
+#   powershell -File quotes.ps1 -Source eastmoney      # 强制东财（验证兜底）
+#   powershell -File quotes.ps1 -NoRoll                # 跳过主力检测
+param(
+    [string[]]$Codes,
+    [int]$MaxAgeSec = 120,
+    [switch]$NoSave,
+    [switch]$AssumeTrading,
+    [ValidateSet('auto','sina','eastmoney')]
+    [string]$Source = 'auto',
+    [switch]$NoRoll,
+    [int]$RollMonths = 6
+)
+
+$ErrorActionPreference = 'Stop'
+
+$default = @('AU2702', 'RU2701', 'M2701', 'TA2701', 'I2701', 'RB2701',
+             'AG2702', 'MA2701', 'JM2701', 'FG2701', 'EG2701', 'SA2701')
+if (-not $Codes -or $Codes.Count -eq 0) { $Codes = $default }
+$Codes = @(($Codes -join ',') -split ',' | ForEach-Object { $_.Trim().ToUpper() } | Where-Object { $_ -ne '' })
+
+# ---------- 东财 secid 前缀 ----------
+$exPrefix = @{}
+foreach ($p in @('AU','AG','RU','RB','CU','AL','ZN','PB','NI','SN','HC','BU','FU','SP','SS','WR')) { $exPrefix[$p] = '113' }
+foreach ($p in @('M','I','JM','J','EG','PP','L','V','A','B','C','CS','JD','Y','P','RM','PG','EB','LH','BB','FB')) { $exPrefix[$p] = '114' }
+foreach ($p in @('TA','MA','FG','SA','CF','CY','SR','OI','WH','PM','RI','RS','ZC','AP','CJ','UR','SM','SF','PF','PK')) { $exPrefix[$p] = '115' }
+foreach ($p in @('SC','NR','LU','BC','EC')) { $exPrefix[$p] = '142' }
+
+function To-EmSecid($code) {
+    if ($code -notmatch '^([A-Z]+)(\d+)$') { return $null }
+    $p = $Matches[1]; $n = $Matches[2]
+    if (-not $exPrefix.ContainsKey($p)) { return $null }
+    $pre = $exPrefix[$p]
+    if ($pre -eq '115' -and $n.Length -eq 4) { $n = $n.Substring(1) }
+    return "$pre.$p$n"
+}
+
+function Format-Hms($raw) {
+    if ($null -eq $raw -or $raw.Length -lt 5) { return '' }
+    $s = $raw.PadLeft(6, '0')
+    return '{0}:{1}:{2}' -f $s.Substring(0,2), $s.Substring(2,2), $s.Substring(4,2)
+}
+
+function Parse-QTime($dateStr, $hms) {
+    if (-not $hms) { return $null }
+    try { return [datetime]::ParseExact("$dateStr $hms", 'yyyy-MM-dd HH:mm:ss', $null) } catch { return $null }
+}
+
+function Test-TradingHours($now) {
+    # 周末休市（周五夜盘会延续到周六凌晨 02:30，所以周六 03:00 后才算全休）
+    if ($now.DayOfWeek -eq 'Sunday') { return $false }
+    if ($now.DayOfWeek -eq 'Saturday' -and $now.TimeOfDay -ge [timespan]::Parse('03:00')) { return $false }
+    $t = $now.TimeOfDay
+    $ranges = @(@('09:00','10:15'), @('10:30','11:30'), @('13:30','15:00'), @('21:00','23:59'), @('00:00','01:00'))
+    foreach ($r in $ranges) {
+        if ($t -ge [timespan]::Parse($r[0]) -and $t -le [timespan]::Parse($r[1])) { return $true }
+    }
+    return $false
+}
+
+# 同品种向后推 N 个月（AU2702 -> AU2703..AU2708），用于找主力
+function Get-Variants($code, $months) {
+    if ($code -notmatch '^([A-Z]+)(\d{2})(\d{2})$') { return @($code) }
+    $p = $Matches[1]; $yy = [int]$Matches[2]; $mm = [int]$Matches[3]
+    $list = @($code)
+    for ($i = 1; $i -le $months; $i++) {
+        $m = $mm + $i; $y = $yy
+        while ($m -gt 12) { $m -= 12; $y++ }
+        $list += ('{0}{1:00}{2:00}' -f $p, $y, $m)
+    }
+    return $list
+}
+
+# ---------- 源 1：新浪（批量，分批 30）----------
+function Get-SinaQuotes($codes) {
+    $hdr = @{ 'Referer' = 'https://finance.sina.com.cn'; 'User-Agent' = 'Mozilla/5.0' }
+    $out = @{}
+    $arr = @($codes)
+    for ($i = 0; $i -lt $arr.Count; $i += 30) {
+        $end = [math]::Min($i + 29, $arr.Count - 1)
+        $batch = $arr[$i..$end]
+        $list = ($batch | ForEach-Object { 'nf_' + $_ }) -join ','
+        $r = Invoke-WebRequest -Uri "https://hq.sinajs.cn/list=$list" -Headers $hdr -UseBasicParsing -TimeoutSec 15
+        $body = [System.Text.Encoding]::GetEncoding('GB18030').GetString($r.RawContentStream.ToArray())
+        foreach ($line in ($body -split "`n")) {
+            if ($line -notmatch 'hq_str_nf_([A-Z0-9]+)="(.*)";') { continue }
+            $code = $Matches[1]
+            $f = $Matches[2] -split ','
+            if ($f.Count -lt 28) { continue }
+            $last = 0.0; $prev = 0.0; $avg = 0.0; $oi = 0.0
+            [void][double]::TryParse($f[8], [ref]$last)
+            [void][double]::TryParse($f[10], [ref]$prev)
+            [void][double]::TryParse($f[27], [ref]$avg)
+            [void][double]::TryParse($f[13], [ref]$oi)
+            $hms = Format-Hms $f[1]
+            $out[$code] = [pscustomobject]@{
+                Code = $code; Name = $f[0]; Last = $last
+                Chg = $(if ($prev -ne 0) { [math]::Round(($last - $prev) / $prev * 100, 2) } else { 0 })
+                Bid = $f[6]; Ask = $f[7]; Avg = [math]::Round($avg, 3); OI = [math]::Round($oi, 0); Vol = $f[14]
+                Time = $hms; Date = $f[17]; QTime = (Parse-QTime $f[17] $hms); Src = 'sina'
+            }
+        }
+        Start-Sleep -Milliseconds 120
+    }
+    return $out
+}
+
+# ---------- 源 2：东财 push2（逐条）----------
+function Get-EmQuote($code) {
+    $sid = To-EmSecid $code
+    if (-not $sid) { return $null }
+    $u = "https://push2.eastmoney.com/api/qt/stock/get?secid=$sid&fields=f43,f57,f58,f59,f60,f169,f170,f47,f48,f86"
+    $r = Invoke-RestMethod -Uri $u -TimeoutSec 10 -Headers @{ 'User-Agent' = 'Mozilla/5.0' }
+    if ($null -eq $r.data) { return $null }
+    $d = $r.data
+    $scale = [math]::Pow(10, [int]$d.f59)
+    $last = 0.0
+    if ($null -ne $d.f43 -and $d.f43 -ne '-') { $last = [double]$d.f43 / $scale }
+    $chg = 0.0
+    if ($null -ne $d.f170 -and $d.f170 -ne '-') { $chg = [double]$d.f170 / 100 }
+    $qt = $null; $hms = ''; $ds = ''
+    if ($null -ne $d.f86 -and $d.f86 -gt 0) {
+        $qt = [datetimeoffset]::FromUnixTimeSeconds([long]$d.f86).ToLocalTime().DateTime
+        $hms = $qt.ToString('HH:mm:ss'); $ds = $qt.ToString('yyyy-MM-dd')
+    }
+    return [pscustomobject]@{
+        Code = $code; Name = $d.f58; Last = [math]::Round($last, 4); Chg = [math]::Round($chg, 2)
+        Bid = ''; Ask = ''; Avg = ''; OI = ''; Vol = $d.f47
+        Time = $hms; Date = $ds; QTime = $qt; Src = 'eastmoney'
+    }
+}
+
+# ---------- 取数 ----------
+$now = Get-Date
+$errs = @()
+$all = @{}
+$want = @($Codes)
+
+# 主力检测要先广搜候选（仅 sina 批量时值得；eastmoney 逐条太慢）
+$rollEnabled = (-not $NoRoll) -and ($Source -ne 'eastmoney')
+if ($rollEnabled) {
+    $cand = @{}
+    foreach ($c in $Codes) { foreach ($v in (Get-Variants $c $RollMonths)) { $cand[$v] = $true } }
+    $want = @($cand.Keys)
+}
+
+if ($Source -ne 'eastmoney') {
+    try {
+        $sina = Get-SinaQuotes $want
+        foreach ($k in $sina.Keys) { $all[$k] = $sina[$k] }
+    } catch { $errs += 'sina: ' + $_.Exception.Message }
+}
+
+if ($Source -ne 'sina') {
+    foreach ($c in $Codes) {
+        if ($all.ContainsKey($c)) { continue }
+        try {
+            $q = Get-EmQuote $c
+            if ($q) { $all[$c] = $q } else { $errs += ("eastmoney[{0}]: empty" -f $c) }
+        } catch { $errs += ("eastmoney[{0}]: {1}" -f $c, $_.Exception.Message) }
+    }
+}
+
+$rows = @()
+foreach ($c in $Codes) {
+    if ($all.ContainsKey($c)) { $rows += $all[$c] }
+    else { $errs += ("no data: {0}" -f $c) }
+}
+
+if ($rows.Count -eq 0) {
+    'ERR:NO_DATA  所有源都没取到'
+    $errs | ForEach-Object { '  ' + $_ }
+    exit 1
+}
+if ($errs.Count -gt 0) { $errs | ForEach-Object { 'WARN ' + $_ } }
+
+# ---------- 主力检测 ----------
+$mainRows = @()
+if ($rollEnabled) {
+    foreach ($c in $Codes) {
+        if ($c -notmatch '^([A-Z]+)\d') { continue }
+        $p = $Matches[1]
+        $group = @($want | Where-Object { $_ -match ('^' + $p + '\d{4}$') -and $all.ContainsKey($_) })
+        if ($group.Count -eq 0) { continue }
+        $best = $null
+        foreach ($g in $group) {
+            $oi = 0.0
+            [void][double]::TryParse([string]$all[$g].OI, [ref]$oi)
+            if ($null -eq $best -or $oi -gt $best.Oi) { $best = [pscustomobject]@{ Code = $g; Oi = $oi } }
+        }
+        if ($null -eq $best -or $best.Oi -le 0) { continue }
+        $curOi = 0.0
+        if ($all.ContainsKey($c)) { [void][double]::TryParse([string]$all[$c].OI, [ref]$curOi) }
+        $mainRows += [pscustomobject]@{
+            Code = $c; Main = $best.Code; Oi = [int]$best.Oi; MyOi = [int]$curOi; Ts = $now.ToString('yyyy-MM-dd HH:mm:ss')
+        }
+        if ($best.Code -ne $c) {
+            'ROLL {0} -> {1}   主力已换月  OI {2} -> {3}  (自选里这个不是主力，成交可能清淡)' -f $c, $best.Code, [int]$curOi, [int]$best.Oi
+        } else {
+            'MAIN {0} OI={1}   (自选即主力)' -f $c, [int]$best.Oi
+        }
+    }
+    if ($mainRows.Count -gt 0) {
+        $mainCsv = Join-Path $PSScriptRoot 'main.csv'
+        $mainRows | Export-Csv -LiteralPath $mainCsv -NoTypeInformation -Encoding UTF8
+        'MAIN_SAVED {0}' -f $mainCsv
+    }
+}
+
+# ---------- 过期判定 ----------
+$trading = if ($AssumeTrading) { $true } else { Test-TradingHours $now }
+$stale = @()
+foreach ($x in $rows) {
+    if ($null -eq $x.QTime) { $stale += ($x.Code + '(无时间戳)'); continue }
+    $age = ($now - $x.QTime).TotalSeconds
+    $x | Add-Member -NotePropertyName AgeSec -NotePropertyValue ([int]$age) -Force
+    if ($trading -and $age -gt $MaxAgeSec) { $stale += ('{0}({1}s)' -f $x.Code, [int]$age) }
+}
+
+# ---------- 输出 ----------
+'CODE     NAME          LAST        CHG%      BID          ASK          AVG         OI           TIME       SRC'
+foreach ($x in $rows) {
+    '{0,-8} {1,-12} {2,-11} {3,7}  {4,-12} {5,-12} {6,-11} {7,-12} {8,-10} {9}' -f `
+        $x.Code, $x.Name, $x.Last, $x.Chg, $x.Bid, $x.Ask, $x.Avg, $x.OI, $x.Time, $x.Src
+}
+
+$srcStat = ($rows | Group-Object Src | ForEach-Object { '{0}={1}' -f $_.Name, $_.Count }) -join ' '
+'SRC {0}  ({1} 条)  now={2}  trading={3}' -f $srcStat, $rows.Count, $now.ToString('HH:mm:ss'), $trading
+
+if ($stale.Count -gt 0) {
+    'STALE 行情过期: ' + ($stale -join ', ')
+} else {
+    $ages = $rows | Where-Object { $null -ne $_.QTime } | ForEach-Object { [int]$_.AgeSec } | Sort-Object
+    if ($ages.Count -gt 0) { 'FRESH max_age={0}s (阈值 {1}s)' -f $ages[-1], $MaxAgeSec }
+}
+
+'RULE 本数据只用于看方向；填价/判成交请以 app 盘口为准'
+
+$sinaN = @($rows | Where-Object { $_.Src -eq 'sina' }).Count
+if ($sinaN -eq 0) {
+    'DEGRADED 新浪全挂，现在只有东财（无 BID/ASK/OI）—— 可以看方向，禁止下单'
+} elseif ($sinaN -lt $rows.Count) {
+    'DEGRADED {0} 条降级到东财，无盘口' -f ($rows.Count - $sinaN)
+}
+
+# ---------- 落盘 ----------
+if (-not $NoSave) {
+    try {
+        $dataDir = Join-Path $PSScriptRoot 'data'
+        if (-not (Test-Path $dataDir)) { New-Item -ItemType Directory -Path $dataDir | Out-Null }
+        $csv = Join-Path $dataDir ("quotes-{0}.csv" -f $now.ToString('yyyyMMdd'))
+        $objs = $rows | ForEach-Object {
+            [pscustomobject]@{
+                ts = $now.ToString('yyyy-MM-dd HH:mm:ss')
+                code = $_.Code; name = $_.Name; last = $_.Last; chg = $_.Chg
+                bid = $_.Bid; ask = $_.Ask; avg = $_.Avg; oi = $_.OI; vol = $_.Vol
+                qtime = ('{0} {1}' -f $_.Date, $_.Time).Trim()
+                src = $_.Src
+            }
+        }
+        $objs | Export-Csv -LiteralPath $csv -Append -NoTypeInformation -Encoding UTF8
+        'SAVED {0}' -f $csv
+    } catch {
+        'WARN save_failed: {0}' -f $_.Exception.Message
+    }
+}

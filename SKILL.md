@@ -1,0 +1,105 @@
+﻿---
+name: "thsqht"
+description: "读同花顺期货通（PC 客户端）的状态：持仓全貌、成交明细、资金、行情、主力合约。只读，不下单。当用户问「同花顺里我现在什么仓位 / 持的是什么 / 成本多少 / 今天成交了哪些 / 手续费多少 / 行情多少 / 主力换月了吗」时使用。"
+---
+
+# thsqht · 同花顺期货通读取工具
+
+一套 PowerShell 脚本，通过 Windows UI Automation 读同花顺期货通（`happ.exe`）的界面。
+**只读 —— 这个包里没有任何下单代码。**
+
+## 前置条件
+
+- Windows
+- 同花顺期货通已启动并登录
+- **Windows PowerShell 5.1**（不是 pwsh 7；脚本是 UTF-8 with BOM，pwsh 也能跑但没测）
+- 窗口不必在前台，但**不能最小化**（最小化时 UIA 读不到）
+
+## 四个脚本
+
+| 脚本 | 读什么 | 要不要碰窗口 |
+|---|---|---|
+| `state.ps1` | 账户权益/可用、下单面板、持仓表行数、底部指数 | 只读 |
+| `quotes.ps1` | 12 个合约行情（新浪→东财兜底）、主力合约检测 | 完全不碰 |
+| `deals.ps1` | 成交明细：时间/合约/买卖/开平/**成交价**/**手续费**/手数 | 只切页签 |
+| `position.ps1` | 持仓全貌：合约/方向/持仓/成本/盈亏/最新价 | **会右键+开关对话框** |
+
+## 用法
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\state.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\quotes.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deals.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deals.ps1 -Csv    # 存档
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1 -Json
+```
+
+## 关键实现说明（改代码前必读）
+
+**1. 哪些表格能读，哪些不能**
+
+| 控件 | 能读吗 | 原因 |
+|---|---|---|
+| 成交表 `QryTradeControl` | ✅ 单元格有值 | 标准 WPF DataGrid |
+| 持仓表 `QryPositionControl` | ❌ 只有列头 | 行是自绘 |
+| 损盈单 `QryStopOrderWidget` | ❌ 只有行数 | 行是自绘 |
+| 自选表 | ❌ 零节点 | 整块位图 |
+
+`position.ps1` 绕开自绘的办法：**右键持仓行 → 止损止盈 → 设置止损单 → 读对话框 → 点取消**。
+对话框里有那一行的完整信息（合约/方向/可用持仓/成本价/盈亏/最新价）。
+
+**2. 期货和期权的对话框不一样**
+
+| | 期权 | 期货 |
+|---|---|---|
+| 最新价 | `最新价：78.0` 连写 | `最新价：` + `10920` **两段** |
+
+`position.ps1` 用坐标配对读最新价，两种都认。
+
+**3. 切页签不要用坐标点击**
+
+用 `SelectionItemPattern.Select()`：
+
+```powershell
+$t.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sel)
+$sel.Select()
+```
+
+坐标点击经常点不中。
+
+**4. 右键菜单是两级子菜单**
+
+`止损止盈` hover 才展开 `设置止损单/设置止盈单`。
+- 悬停后“抖一下鼠标”（+8,+3 再回来）才会展开
+- 滑向子菜单要分 10 步移动，瞬移会被判为离开菜单
+
+**5. 成交表会被刷**
+
+软件只保留最近若干条。`deals.ps1` 只读当前列表——**想看历史就得定时 `-Csv` 存档**。
+
+## 读不到的东西（别浪费时间）
+
+- 左上自选表的行情行（整块位图，Ctrl+A/Ctrl+C 也复制不出来）
+- K 线、五档
+- 持仓表/损盈单的行内容（自绘）
+- 历史成交（列表有上限，过了就没了）
+
+## 这个包不包含什么
+
+- **不下单、不设止损** —— 那些需要鼠标点“买多/卖多”并处理确认框，风险高，单独维护
+- 不处理“多张止损单并存”的风险（那是写操作的事）
+
+## 免责
+
+只读工具，不构成投资建议。界面布局随版本变化，脚本可能失效——失效时表现为找到不元素/行数为 0，不会误操作。
+
+## ⚠️ 仅限模拟盘 / 仅读
+
+**这套工具只用于模拟盘和行情研究。**
+
+- 它**不下单**，所以不会直接造成实盘损失
+- 但它的定位是"模拟盘辅助"——拿它做实盘决策前的唯一依据，风险自负
+- 界面状态可能滞后、可能读错，**不要用它替代自己的核对**
+
+同花顺期货通的实盘交易有独立的风控体系；本工具与该体系无关，也不代表那套体系。
