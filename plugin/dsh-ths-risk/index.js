@@ -20,25 +20,21 @@ export const inject = ['webServer']
 const HERE = dirname(fileURLToPath(import.meta.url))
 const HOME = homedir()
 
-// risk.json 按这个顺序找，第一个存在的就用它；都不存在就用第一个候选（会报 missing）。
-//   1. 环境变量 THS_RISK_FILE
-//   2. 插件包同目录              <package>/risk.json
-//   3. 仓库根                    <repo>/risk.json        （包在 <repo>/plugin/dsh-ths-risk）
-//   4. 用户主目录                ~/ths-futures/risk.json
-//   5. 本机默认                  F:\同花顺\risk.json
-// 这样别人 clone 下来不会第一眼就踩“写死 F 盘”。
-function candidates() {
-  const out = []
-  if (process.env.THS_RISK_FILE) out.push(process.env.THS_RISK_FILE)
-  out.push(join(HERE, 'risk.json'))
-  out.push(join(HERE, '..', '..', 'risk.json'))
-  out.push(join(HOME, 'ths-futures', 'risk.json'))
-  out.push('F:\\同花顺\\risk.json')
-  return out
-}
-
+// risk.json 按这个顺序找：
+//   0. 环境变量 THS_RISK_FILE —— **显式指定，无条件用它**（哪怕还不存在：那是准备新建的路径）
+//   1. 插件包同目录              <package>/risk.json
+//   2. 仓库根                    <repo>/risk.json        （包在 <repo>/plugin/dsh-ths-risk）
+//   3. 用户主目录                ~/ths-futures/risk.json
+//   4. 本机默认                  F:\同花顺\risk.json
+// 1~4 是「探测」：用第一个**已经存在**的；都不存在就用第一个候选，页面会提示“保存会新建”。
 function getRiskPath() {
-  const list = candidates()
+  if (process.env.THS_RISK_FILE) return process.env.THS_RISK_FILE
+  const list = [
+    join(HERE, 'risk.json'),
+    join(HERE, '..', '..', 'risk.json'),
+    join(HOME, 'ths-futures', 'risk.json'),
+    'F:\\同花顺\\risk.json',
+  ]
   for (const p of list) {
     if (existsSync(p)) return p
   }

@@ -99,30 +99,14 @@ if ([ThsWin32.Native]::IsIconic($a.Handle)) {
 $gc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataGrid)
 $pos = $win.FindAll($TS::Descendants, $gc) | Where-Object { $_.Current.AutomationId -eq 'QryPositionControl' } | Select-Object -First 1
 
-# 当前页签可能停在「成交」或「委托」上（别的脚本切走过）——先自己切回「持仓」再找一次。
-# 注意：底部页签的 TabItem 本身没有名字（Name 是 'Flight.Product.Controls.TabItemAnimation…'），
-# 文字在它的子 Text 节点里，所以必须往里找一层。
+# 当前页签可能停在「成交」或「委托」上（别的脚本切走过）——先自己切回「持仓」再找。
+# Select-Tab 在 common.ps1 里（底部 TabItem 没名字，文字在子 Text 上，别在别处再抄一遍）。
 if (-not $pos) {
-    $ti = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)
-    $tc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
-    foreach ($t in $win.FindAll($TS::Descendants, $ti)) {
-        try {
-            $r = $t.Current.BoundingRectangle
-            if ([int]$r.Y -lt 1100 -or [int]$r.Width -le 0) { continue }   # 只要底部那排
-            $label = ''
-            $inner = $t.FindFirst($TS::Descendants, $tc)
-            if ($inner) { $label = $inner.Current.Name }
-            if ($label -eq '持仓') {
-                $sel = $null
-                if ($t.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sel)) {
-                    $sel.Select()
-                    Start-Sleep -Milliseconds 800
-                    break
-                }
-            }
-        } catch { }
+    for ($attempt = 0; $attempt -lt 3 -and -not $pos; $attempt++) {
+        if (Select-Tab $win '持仓') { Start-Sleep -Milliseconds 800 }
+        $pos = $win.FindAll($TS::Descendants, $gc) | Where-Object { $_.Current.AutomationId -eq 'QryPositionControl' } | Select-Object -First 1
+        if (-not $pos) { Start-Sleep -Milliseconds 400 }
     }
-    $pos = $win.FindAll($TS::Descendants, $gc) | Where-Object { $_.Current.AutomationId -eq 'QryPositionControl' } | Select-Object -First 1
 }
 if (-not $pos) { Emit-Fail 'NO_POSITION_GRID' '找不到持仓表（自动切到「持仓」页签后仍然没有；界面版本可能变了）' }
 

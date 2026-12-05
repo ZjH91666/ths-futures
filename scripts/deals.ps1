@@ -86,28 +86,12 @@ Focus-App $a.Handle | Out-Null
 Start-Sleep -Milliseconds 400
 
 # ---------- 切到「成交」页签 ----------
-# 优先 SelectionItemPattern（窗口挪了也不怕），点不到才退回坐标点击。
-# 注意：底部页签的 TabItem 自己没名字（Name 是 'Flight.Product.Controls.TabItemAnimation…'），
-# 文字在它的子 Text 节点里，所以要往里找一层。
+# 优先 SelectionItemPattern（common.ps1 的 Select-Tab，窗口挪了也不怕），
+# 实在切不动才退回坐标点击。
 $tabHit = $false
-$ti = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)
-$tcTab = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
-foreach ($t in $win.FindAll($TS::Descendants, $ti)) {
-    try {
-        $tr = $t.Current.BoundingRectangle
-        if ([int]$tr.Y -lt 1100 -or [int]$tr.Width -le 0) { continue }
-        $label = ''
-        $inner = $t.FindFirst($TS::Descendants, $tcTab)
-        if ($inner) { $label = $inner.Current.Name }
-        if ($label -eq '成交') {
-            $sel = $null
-            if ($t.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sel)) {
-                $sel.Select()
-                $tabHit = $true
-                break
-            }
-        }
-    } catch { }
+for ($attempt = 0; $attempt -lt 3 -and -not $tabHit; $attempt++) {
+    $tabHit = Select-Tab $win '成交'
+    if (-not $tabHit) { Start-Sleep -Milliseconds 400 }
 }
 if (-not $tabHit) {
     $tc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
@@ -176,7 +160,9 @@ function Get-Cell($row, $col) {
 $list = @()
 $summary = $null
 $nData = 0; $nSummary = 0; $nEmpty = 0
-for ($r = 1; $r -le $rowCount; $r++) {
+# ★ UIA 的 GridPattern.GetItem 是 **0 起始**。以前从 1 开始，会漏掉第一行成交——
+#   实测 row 0 是真实成交（22:11:22），不是表头；RowCount 也不含表头。
+for ($r = 0; $r -lt $rowCount; $r++) {
     $c2 = Get-Cell $r 2
     $c4 = Get-Cell $r 4
     if ($c4 -eq '汇总') {
