@@ -195,11 +195,37 @@ foreach ($c in $Codes) {
 }
 
 if ($rows.Count -eq 0) {
-    W 'ERR:NO_DATA  所有源都没取到'
-    $errs | ForEach-Object { '  ' + $_ }
+    $errs | ForEach-Object { $script:warns += $_ }
+    if ($Json) {
+        $payload = [pscustomobject]@{
+            ok    = $false
+            _meta = [pscustomobject][ordered]@{
+                ok             = $false
+                at             = $now.ToString('yyyy-MM-ddTHH:mm:sszzz')
+                source         = 'quotes:sina+eastmoney'
+                trading        = $null
+                stale          = @()
+                batchStalled   = $false
+                windowRestored = $false
+                warnings       = @($script:warns)
+                missing        = @($script:missing)
+                error          = 'NO_DATA 所有源都没取到'
+            }
+            main   = @()
+            quotes = @()
+            saved  = ''
+        }
+        ConvertTo-Json -InputObject $payload -Depth 6
+    } else {
+        'ERR:NO_DATA  所有源都没取到'
+        $errs | ForEach-Object { '  ' + $_ }
+    }
     exit 1
 }
-if ($errs.Count -gt 0) { $errs | ForEach-Object { 'WARN ' + $_ } }
+if ($errs.Count -gt 0) {
+    $errs | ForEach-Object { $script:warns += $_ }
+    $errs | ForEach-Object { W ('WARN ' + $_) }
+}
 
 # ---------- 主力检测 ----------
 $mainRows = @()
@@ -228,10 +254,13 @@ if ($rollEnabled) {
         }
     }
     if ($mainRows.Count -gt 0) {
-        $mainCsv = Join-Path $PSScriptRoot 'main.csv'
+        if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
+        $mainCsv = Join-Path $OutDir 'main.csv'
         $mainRows | Export-Csv -LiteralPath $mainCsv -NoTypeInformation -Encoding UTF8
         W ('MAIN_SAVED {0}' -f $mainCsv)
     }
+} else {
+    $script:missing += '主力换月没算（单源模式 / -NoRoll 会跳过）'
 }
 
 # ---------- 过期判定 ----------
@@ -258,7 +287,11 @@ W ('SRC {0}  ({1} 条)  now={2}  trading={3}' -f $srcStat, $rows.Count, $now.ToS
 # 如果每个合约的最新 tick 都停在**同一个时刻**，那不是个别合约延迟，是「整批停推」——
 # 收盘了，或者数据源挂了。这两种都不该报成逐条 STALE。
 $uniqTimes = @($rows | Where-Object { $null -ne $_.QTime } | ForEach-Object { $_.QTime.ToString('yyyy-MM-dd HH:mm') } | Sort-Object -Unique)
-$batchStalled = ($uniqTimes.Count -eq 1 -and $rows.Count -gt 1)
+$agesAll = @($rows | Where-Object { $null -ne $_.QTime } | ForEach-Object { [int]$_.AgeSec })
+$maxAge = if ($agesAll.Count -gt 0) { ($agesAll | Measure-Object -Maximum).Maximum } else { 0 }
+# 只"同一分钟"不算停推——盘中同一分钟里 12 个合约时间一致很正常。
+# 必须**又一致又超过 10 分钟**才算整批停推，否则这个字段会天天是 true。
+$batchStalled = ($uniqTimes.Count -eq 1 -and $rows.Count -gt 1 -and $maxAge -gt 600)
 
 if ($stale.Count -gt 0) {
     W ('STALE 行情过期: ' + ($stale -join ', '))
@@ -268,7 +301,7 @@ if ($stale.Count -gt 0) {
         if (-not $trading) {
             # 非交易时段数据本来就停在上一场收盘，说 "FRESH" 是误导
             W ('NOTRADING 非交易时段，不判过期（最新一条 {0}s 前，即上一场收盘）' -f $ages[-1])
-        } elseif ($batchStalled -and $ages[-1] -gt 600) {
+        } elseif ($batchStalled) {
             W ('STALLED 全部 {0} 个合约都停在 {1}（整批停推：不是收盘就是数据源断了，别当成实时价）' -f $rows.Count, $rows[0].QTime.ToString('HH:mm'))
             $script:warns += '整批停推（所有合约同一时刻，且已超过 10 分钟）'
         } else {
