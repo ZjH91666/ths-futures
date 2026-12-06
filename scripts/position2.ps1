@@ -23,6 +23,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 . "$PSScriptRoot\common.ps1"
+. "$PSScriptRoot\layout.ps1"
 
 # 只要两个窗口函数。不 dot-source lib.ps1 —— 那个会把整套键鼠注入（mouse_event / keybd_event）都编译进来，
 # 这个脚本宣称"不动鼠标"，就别把那些东西带进来。
@@ -39,11 +40,7 @@ $TS = [System.Windows.Automation.TreeScope]
 # 客户端当前版本的列顺序。加/换列就是这里对不上——比数个数准。
 # 2026-12-06 下午实测 21 列（前一版 19，新增 TAS仓位/TAS成本）。
 # 对不上只 warn + 记 missing，**不会错位**：映射按列头 X 动态做，多几列照样对。
-$EXPECTED_COLUMNS = @(
-    '操作', '品种', '合约号', '多空', '总仓', '可用', '今仓', '今可用',
-    '开仓均价', '盈利价差', '逐笔浮盈', '浮盈比例', '价值', '保证金',
-    '资金占比', '持仓均价', '盯市浮盈', 'TAS仓位', 'TAS成本', '交易类型', '投保'
-)
+$EXPECTED_COLUMNS = @($Layout.PositionColumns)
 
 $script:warns = @()
 $script:missing = @()
@@ -100,14 +97,14 @@ if ([ThsWin32.Native]::IsIconic($a.Handle)) {
 }
 
 $gc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataGrid)
-$pos = $win.FindAll($TS::Descendants, $gc) | Where-Object { $_.Current.AutomationId -eq 'QryPositionControl' } | Select-Object -First 1
+$pos = $win.FindAll($TS::Descendants, $gc) | Where-Object { $_.Current.AutomationId -eq $Layout.PositionGrid } | Select-Object -First 1
 
 # 当前页签可能停在「成交」或「委托」上（别的脚本切走过）——先自己切回「持仓」再找。
 # Select-Tab 在 common.ps1 里（底部 TabItem 没名字，文字在子 Text 上，别在别处再抄一遍）。
 if (-not $pos) {
     for ($attempt = 0; $attempt -lt 3 -and -not $pos; $attempt++) {
         if (Select-Tab $win '持仓') { Start-Sleep -Milliseconds 800 }
-        $pos = $win.FindAll($TS::Descendants, $gc) | Where-Object { $_.Current.AutomationId -eq 'QryPositionControl' } | Select-Object -First 1
+        $pos = $win.FindAll($TS::Descendants, $gc) | Where-Object { $_.Current.AutomationId -eq $Layout.PositionGrid } | Select-Object -First 1
         if (-not $pos) { Start-Sleep -Milliseconds 400 }
     }
 }

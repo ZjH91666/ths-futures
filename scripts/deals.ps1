@@ -31,6 +31,7 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 . "$PSScriptRoot\common.ps1"
 . "$PSScriptRoot\lib.ps1"
+. "$PSScriptRoot\layout.ps1"
 
 $AE = [System.Windows.Automation.AutomationElement]
 $TS = [System.Windows.Automation.TreeScope]
@@ -43,7 +44,7 @@ function Out-Line($text) { if (-not $Json) { $text } }
 function Now-At { (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz') }
 
 # 列头预期：c2 时间 / c4 合约 / c7 成交价 / c9 手续费 / c10 成交量
-$EXPECT_COL = @{ 2 = '时间'; 4 = '合约'; 7 = '成交价'; 9 = '手续费'; 10 = '成交量' }
+$EXPECT_COL = $Layout.DealExpect
 
 function Emit-Result($rows, $summary, [bool]$ok, [string]$err) {
     if ($Json) {
@@ -119,7 +120,7 @@ try {
     $grid = $null
     for ($w = 0; $w -lt 6; $w++) {
         foreach ($g in $win.FindAll($TS::Descendants, $gc)) {
-            if ($g.Current.AutomationId -eq 'QryTradeControl') { $grid = $g; break }
+            if ($g.Current.AutomationId -eq $Layout.TradeGrid) { $grid = $g; break }
         }
         if ($grid) { break }
         Start-Sleep -Milliseconds 400
@@ -170,8 +171,8 @@ try {
 
     # UIA 的 GridPattern.GetItem 是 **0 起始**；RowCount 不含表头
     for ($r = 0; $r -lt $rowCount; $r++) {
-        $c2 = Get-Cell $r 2
-        $c4 = Get-Cell $r 4
+        $c2 = Get-Cell $r $Layout.DealColTime
+        $c4 = Get-Cell $r $Layout.DealColCode
         if (-not $c2.Ok -or -not $c4.Ok) { $nReadFail++; continue }   # 读失败≠空行，单独计数
 
         $t2 = $c2.V
@@ -181,9 +182,9 @@ try {
             # 只认**第一个**汇总行。表里若有"按品种小计 + 总计"，以前是最后一个赢，
             # 可能拿到某个品种的小计而不是全表总计。
             if ($null -eq $summary) {
-                $sf = Get-Cell $r 9
-                $sl = Get-Cell $r 10
-                $sp = Get-Cell $r 8
+                $sf = Get-Cell $r $Layout.DealColFee
+                $sl = Get-Cell $r $Layout.DealColLots
+                $sp = Get-Cell $r $Layout.DealColPnl
                 if ($sf.Ok -and $sl.Ok -and $sp.Ok) {
                     $summary = [pscustomobject]@{ fee = $sf.V; lots = $sl.V; pnl = $sp.V }
                 } else {
@@ -197,7 +198,7 @@ try {
         # 其余字段也走 Ok 检查：读失败的行整行进"读失败"，不要当成"正常行 + 空字段"混过去
         $fx = @{}
         $cellFail = 0
-        foreach ($ci in 3, 5, 6, 7, 8, 9, 10) {
+        foreach ($ci in @($Layout.DealColName, $Layout.DealColSide, $Layout.DealColOpen, $Layout.DealColPrice, $Layout.DealColPnl, $Layout.DealColFee, $Layout.DealColLots)) {
             $got = Get-Cell $r $ci
             if (-not $got.Ok) { $cellFail++ }
             $fx[$ci] = $got.V
