@@ -261,12 +261,13 @@ try {
         $lots = if ($lotsRaw -match '^\d+$') { $lotsRaw } else { '' }
         $price = if ($priceRaw -match '^\d+(\.\d+)?$') { $priceRaw } else { '' }
         if ($codeRaw -and $code -eq '') { $script:missing += ('面板品种框里是提示文字「{0}」，不是合约' -f $codeRaw) }
-        # 价格框空着显示占位「最新价」是**正常状态**（下单时留空 = 按市价），不是缺数据——放 warnings
-if ($priceRaw -and $price -eq '') { $script:warns += ('面板价格框是占位文字「{0}」（正常，表示没填价）' -f $priceRaw) }
-        if ($lotsRaw -and $lots -eq '') { $script:warns += ('面板手数框是占位文字「{0}」' -f $lotsRaw) }
+        # 价格框空着显示占位「最新价」是**正常状态**（留空 = 按市价），不是缺数据，也**不报 warning**。
+        # 改成字段：price=null + priceMode='market'，调用方一眼知道该按市价算。
+        $priceMode = if ($price -ne '') { 'limit' } elseif ($priceRaw -eq '' -or $priceRaw -like '*最新价*') { 'market' } else { 'placeholder' }
+        if ($lotsRaw -and $lots -eq '') { $priceMode = $priceMode }   # 手数占位不影响 priceMode
 
-        $data.panel = [ordered]@{ code = $code; lots = $lots; price = $price }
-        Out-Line ('PANEL code={0} lots={1} price={2}' -f $code, $lots, $price)
+        $data.panel = [ordered]@{ code = $code; lots = $lots; price = $(if ($price -ne '') { $price } else { $null }); priceMode = $priceMode }
+        Out-Line ('PANEL code={0} lots={1} price={2} mode={3}' -f $code, $lots, $(if ($price) { $price } else { '(市价)' }), $priceMode)
 
         # 合约名/规格：用**内容锚**，不靠像素带。
         # 实测（150% DPI）：按钮里有 120x2 的空 Text 排在前面，按"带状区间 + 按 Y 取第一个"
@@ -318,6 +319,20 @@ if ($priceRaw -and $price -eq '') { $script:warns += ('面板价格框是占位�
             }
         }
 
+        # 从按钮文字**推断持仓方向**——这不是缺数据，是读到了另一种状态。
+        #   平空 / 加空  → 持空单
+        #   平多 / 加多  → 持多单
+        #   平仓（不带多空）→ 无持仓
+        # 有持仓时界面上本来就没有「买多」，所以"买价读不到"不是缺失，是方向决定的结构差异。
+        $closeLabel = if ($btns['close']) { $btns['close'].Name } else { '' }
+        $boughtLabel = if ($btns['buy']) { $btns['buy'].Name } else { '' }
+        $direction = if ($closeLabel -match '空' -or $boughtLabel -match '加空') { 'short' }
+        elseif ($closeLabel -match '多' -or $boughtLabel -match '加多') { 'long' }
+        elseif ($closeLabel) { 'flat' }
+        else { 'unknown' }
+        $data.direction = $direction
+        Out-Line ('DIRECTION {0}  (close=「{1}」 buy=「{2}」)' -f $direction, $closeLabel, $boughtLabel)
+
         $buyP = Get-PriceAbove $texts $btns['buy'] 160
         $sellP = Get-PriceAbove $texts $btns['sell'] 160
         $byPos = $false
@@ -336,13 +351,15 @@ if ($priceRaw -and $price -eq '') { $script:warns += ('面板价格框是占位�
         } elseif (-not $buyP -or -not $sellP) {
             # 只缺一边：不瞎补。补错方向比留空更糟——留空至少看得见"这里没数"
             $miss = if (-not $buyP) { '买价' } else { '卖价' }
-            # 读不到时先看**对应按钮在不在**：空头持仓下界面上根本没有「买多」（只有加空/锁仓/平空），
-            # 那不是"缺数据"，是本来就没有——进 warnings 而不是 missing，否则整份结果会被判成 partial。
             $anchorTag = if (-not $buyP) { 'buy' } else { 'sell' }
-            if ($btns[$anchorTag]) {
+            # 方向决定的结构差异：空头持仓下本来就没有「买多」，所以缺买价是**正常**的，不报。
+            $expectedGap = ($direction -eq 'short' -and -not $buyP) -or ($direction -eq 'long' -and -not $sellP)
+            if ($expectedGap) {
+                # 什么都不报——这是 direction 已经表达过的信息
+            } elseif ($btns[$anchorTag]) {
                 $script:missing += ('{0}（按钮「{1}」在，但它上方没读到数字）' -f $miss, $btns[$anchorTag].Name)
             } else {
-                $script:warns += ('{0}：当前没有对应的下单按钮（持仓状态下按钮会改名），不是缺数据' -f $miss)
+                $script:missing += ('{0} 读不到，且没有对应的下单按钮（方向={1}）' -f $miss, $direction)
             }
         }
         if ($byPos) { $script:warns += '买卖价靠位置推断（两个按钮都没了，左右顺序可能不是买左卖右）' }

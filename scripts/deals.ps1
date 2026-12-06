@@ -166,7 +166,7 @@ try {
     } elseif ($colNames.Count -ne $colCount) {
         # 实测经常 14≠15（WPF 会把角头/全选列算进 HeaderItem），此时按索引比对本身就是错的
         # 这是 WPF 把角头算进 ColumnCount 的**已知现象**，不是数据缺失——放 warnings
-$script:warns += ('列头 {0} 个 ≠ 表格 {1} 列，跳过列位置校验（WPF 角头，已知现象）' -f $colNames.Count, $colCount)
+            # 已知布局差异（WPF 角头算进 ColumnCount），不是数据问题——不报、不进 warnings
     } else {
         foreach ($idx in ($EXPECT_COL.Keys | Sort-Object)) {
             if ($idx -ge $colNames.Count) { continue }   # 列数不够时别越界索引
