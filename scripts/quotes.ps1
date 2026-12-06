@@ -136,17 +136,19 @@ function Get-SinaQuotes($codes) {
             if ($f.Count -lt 28) { continue }
             $last = 0.0; $prev = 0.0; $avg = 0.0; $oi = 0.0
             $lastOk = [double]::TryParse($f[8], [ref]$last) -and $last -gt 0
-            [void][double]::TryParse($f[10], [ref]$prev)
-            [void][double]::TryParse($f[27], [ref]$avg)
-            [void][double]::TryParse($f[13], [ref]$oi)
+            $prevOk = [double]::TryParse($f[10], [ref]$prev) -and $prev -gt 0
+            $avgOk = [double]::TryParse($f[27], [ref]$avg) -and $avg -gt 0
+            $oiOk = [double]::TryParse($f[13], [ref]$oi) -and $oi -gt 0
             $hms = Format-Hms $f[1]
             # 期货价格恒 > 0。解析失败/停牌/无成交时 TryParse 会把 $last 留在 0，
             # 以前就带着 0 当真实价输出（还配一个 -100% 的涨跌幅）。
             # 置成 $null：显示为空、JSON 为 null，任何拿它算数的调用方会当场炸，而不是悄悄算出 0 元。
             $lastVal = if ($lastOk) { $last } else { $null }
-            $chgVal = if ($lastOk -and $prev -gt 0) { [math]::Round(($last - $prev) / $prev * 100, 2) } else { $null }
-            $avgVal = if ($avg -gt 0) { [math]::Round($avg, 3) } else { $null }
-            $oiVal = if ($oi -gt 0) { [math]::Round($oi, 0) } else { $null }
+            $chgVal = if ($lastOk -and $prevOk) { [math]::Round(($last - $prev) / $prev * 100, 2) } else { $null }
+            $avgVal = if ($avgOk) { [math]::Round($avg, 3) } else { $null }
+            $oiVal = if ($oiOk) { [math]::Round($oi, 0) } else { $null }
+            # 持仓量读不到 → 主力换月检测会静默跳过这个品种，得说一声
+            if (-not $oiOk) { $script:warns += ('{0} 的持仓量读不到（原始「{1}」），换月检测会跳过它' -f $code, $f[13]) }
             $out[$code] = [pscustomobject]@{
                 Code = $code; Name = $f[0]; Last = $lastVal
                 Chg = $chgVal; Bid = $f[6]; Ask = $f[7]; Avg = $avgVal; OI = $oiVal; Vol = $f[14]
