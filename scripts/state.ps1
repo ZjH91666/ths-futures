@@ -380,6 +380,24 @@ try {
             }
             Out-Line ('CAP maxBuy={0} maxSell={1}' -f $data.cap.maxBuy, $data.cap.maxSell)
         }
+
+        # 账号：三个号（操作 / 比赛 / 高校）切换时**最容易搞错**的东西，只读脚本也应该报。
+        # 和 act.ps1 同一套认法：找名字以「模拟交易」开头的按钮，从里面抠 6 位以上的号。
+        $acctName = ''
+        $btnCond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+        foreach ($b in $win.FindAll($TS::Descendants, $btnCond)) {
+            try { if ($b.Current.Name -match '^模拟交易') { $acctName = $b.Current.Name; break } } catch { }
+        }
+        $acctNum = ''
+        if ($acctName -match '(\d{6,})') { $acctNum = $Matches[1] }
+        $data.account.acctName = $acctName
+        $data.account.acctNum = $acctNum
+        if ($acctName) {
+            Out-Line ('ACCOUNT {0}' -f $acctName)
+        } else {
+            $script:missing += '读不到当前账号（界面上没找到「模拟交易…」按钮）——切号后务必确认'
+            Out-Line 'ACCOUNT (读不到)'
+        }
     }
 
     # 资金：两段式。先试「标签和值在同一个 Text 节点」，不中再退回「标签节点 + 右边最近的值」。
