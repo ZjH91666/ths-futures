@@ -54,6 +54,10 @@ function Emit-Result($rows, $summary, [bool]$ok, [string]$err) {
             windowRestored = $script:restored
             warnings       = @($script:warns)
             missing        = @($script:missing)
+            # rows 会被 -Limit 截断，但 summary 来自全表汇总行——两者口径不同，
+            # 不标出来的话，消费方会把 summary.lots 当成"这 N 笔的合计"。
+            limited        = $Limit
+            totalBeforeLimit = $script:totalDataRows
         }
         if ($err) { $meta['error'] = $err }
         $payload = [pscustomobject]@{
@@ -92,7 +96,8 @@ try {
             Out-Line 'WARN 还原失败，窗口仍是最小化'
         }
     }
-    Focus-App $a.Handle | Out-Null
+    # 不抢前台。Select-Tab 走 SelectionItemPattern，本来就不需要窗口在最前。
+    # 这是个只读脚本，把用户正在看的窗口抢走属于"隐式副作用"，跟 act 的设计原则相反。
     Start-Sleep -Milliseconds 400
 
     # ---------- 切到「成交」页签 ----------
@@ -173,14 +178,17 @@ try {
         $t4 = $c4.V
         if ($t4 -and $t4.Trim() -like '*汇总*') {
             $nSummary++
-            # 汇总三格也要检查读取成败，读失败就不要造一个 fee='' 的假汇总
-            $sf = Get-Cell $r 9
-            $sl = Get-Cell $r 10
-            $sp = Get-Cell $r 8
-            if ($sf.Ok -and $sl.Ok -and $sp.Ok) {
-                $summary = [pscustomobject]@{ fee = $sf.V; lots = $sl.V; pnl = $sp.V }
-            } else {
-                $script:missing += '汇总行读到了，但其中几格没读出来'
+            # 只认**第一个**汇总行。表里若有"按品种小计 + 总计"，以前是最后一个赢，
+            # 可能拿到某个品种的小计而不是全表总计。
+            if ($null -eq $summary) {
+                $sf = Get-Cell $r 9
+                $sl = Get-Cell $r 10
+                $sp = Get-Cell $r 8
+                if ($sf.Ok -and $sl.Ok -and $sp.Ok) {
+                    $summary = [pscustomobject]@{ fee = $sf.V; lots = $sl.V; pnl = $sp.V }
+                } else {
+                    $script:missing += '汇总行读到了，但其中几格没读出来'
+                }
             }
             continue
         }
@@ -222,6 +230,8 @@ try {
     }
 
     # 成交表最新在上：要「最近 N 笔」取前 N 个
+    # 截断前先记下"本来有多少笔"，否则 _meta 里的 totalBeforeLimit 永远是空的
+    $script:totalDataRows = $list.Count
     if ($Limit -gt 0 -and $list.Count -gt $Limit) { $list = @($list | Select-Object -First $Limit) }
 
     Out-Line '时间      合约      买卖 开平   成交价      手续费      手数'
