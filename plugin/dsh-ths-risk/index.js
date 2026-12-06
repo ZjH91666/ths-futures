@@ -122,7 +122,10 @@ async function readRisk() {
   let exists = true
   let parseError = false
   try {
-    const text = await readFile(path, 'utf8')
+    // **必须剥 BOM**：Windows PowerShell 5.1 的 `Set-Content -Encoding UTF8` 一定会写 BOM，
+    // 而 Node 的 readFile('utf8') 不会帮你去掉，`JSON.parse('\uFEFF{...}')` 直接抛
+    // "Unexpected token"——于是本机脚本写的好好一个文件，在设置页里永远是"坏的"。
+    const text = (await readFile(path, 'utf8')).replace(/^\uFEFF/, '')
     try {
       raw = JSON.parse(text)
     } catch {
