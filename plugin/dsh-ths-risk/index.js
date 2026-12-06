@@ -141,9 +141,22 @@ async function readRisk() {
   return { raw, risk: coerce(raw, DEFAULTS), path, exists, parseError }
 }
 
-async function writeRisk(patch) {
+async function writeRisk(patch, opts) {
+  const allowRebuild = Boolean(opts && opts.rebuild)
   const { raw, risk, path, parseError } = await readRisk()
-  // 文件坏了就先留一份残骸，再按默认值 + 这次提交重建——别静默丢掉用户原来的内容
+
+  // **读不懂就拒绝，不替你重写。**
+  // 这是整套工具的原则：读不到 → 拒绝；而不是"我解析不了，所以按默认值覆盖一遍"。
+  // 备份能救回来，但备份是事后补救，重建已经动过文件了。
+  // 要重建必须显式说 rebuild:true（页面上得点一个"我知道我在干嘛"的按钮）。
+  if (parseError && !allowRebuild) {
+    return {
+      refused: true,
+      path,
+      error: 'risk.json 解析不了，拒绝写入。先修好文件，或显式要求重建（rebuild: true，会先备份原文件）',
+    }
+  }
+
   let backup = ''
   if (parseError) {
     backup = path + '.broken-' + Date.now()
@@ -151,13 +164,24 @@ async function writeRisk(patch) {
   }
   const base = parseError ? DEFAULTS : risk
   const next = coerce(patch || {}, base)
+  // 保留插件不认识的字段（脚本可能还在读它们，丢一个就退化成"没有限制"）
   const merged = { ...(parseError ? {} : raw), ...next, updatedAt: new Date().toISOString().slice(0, 10) }
   const text = JSON.stringify(merged, null, 2) + '\n'
   await mkdir(dirname(path), { recursive: true })
   const tmp = join(dirname(path), `.risk.json.${process.pid}.${++seq}.tmp`)
   await writeFile(tmp, text, 'utf8')
   await renameWithRetry(tmp, path)
-  return { raw: merged, risk: coerce(merged, DEFAULTS), path, exists: true, rebuilt: parseError, backup }
+  return {
+    raw: merged,
+    risk: coerce(merged, DEFAULTS),
+    path,
+    exists: true,
+    rebuilt: parseError,
+    backup,
+    // 原文解析不了，所以"丢了哪些字段"列不出来——只能明确告诉人备份在哪
+    lostFields: parseError ? null : undefined,
+    writtenFields: Object.keys(merged),
+  }
 }
 
 function isLoopback(req) {
@@ -281,7 +305,11 @@ export function apply(ctx) {
             return send(res, 403, { ok: false, error: '口令不对' })
           }
         }
-        const result = await serial(() => writeRisk(body))
+        const result = await serial(() => writeRisk(body, { rebuild: Boolean(body && body.__rebuild) }))
+        if (result.refused) {
+          // 409，不是 500，也不是 200——"我没写，因为文件状态不对"
+          return send(res, 409, { ok: false, error: result.error, path: result.path })
+        }
         // 响应也要脱敏：只脱 GET 不脱 POST，存一次口令又明文回到页面上了
         const { token: _omit, ...safeRisk } = result.risk
         return send(res, 200, {
@@ -292,6 +320,7 @@ export function apply(ctx) {
           tokenSet: Boolean(_omit),
           rebuilt: result.rebuilt,
           backup: result.backup,
+          writtenFields: result.writtenFields,
         })
       } catch (error) {
         return send(res, 400, { ok: false, error: String((error && error.message) || error) })

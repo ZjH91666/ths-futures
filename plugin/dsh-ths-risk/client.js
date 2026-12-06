@@ -1,4 +1,4 @@
-// 鱼鱼玩期货 · 客户端半边（设置左侧栏一项「鱼鱼玩期货」）
+﻿// 鱼鱼玩期货 · 客户端半边（设置左侧栏一项「鱼鱼玩期货」）
 //
 // 只做闸门的编辑：读写 F:\同花顺\risk.json。
 // 真正拦单的是 risk.ps1，这个页面改的就是它读的那份文件。
@@ -64,6 +64,16 @@ window.__ModuleLoader__.load({
         fontSize: 12.5,
         fontWeight: 600,
       },
+      btnWarn: {
+        padding: '5px 16px',
+        borderRadius: 6,
+        border: '1px solid #c0392b',
+        background: '#c0392b',
+        color: '#fff',
+        cursor: 'pointer',
+        fontSize: 13,
+        fontWeight: 600,
+      },
       btnSave: {
         padding: '5px 16px',
         borderRadius: 6,
@@ -109,6 +119,7 @@ window.__ModuleLoader__.load({
       const [msg, setMsg] = React.useState('')
       const [isErr, setIsErr] = React.useState(false)
       const [busy, setBusy] = React.useState(false)
+      const [needRebuild, setNeedRebuild] = React.useState(false)
       const [path, setPath] = React.useState('')
       const [tokenSet, setTokenSet] = React.useState(false)
 
@@ -126,7 +137,8 @@ window.__ModuleLoader__.load({
             setTokenSet(!!j.tokenSet)
             if (j.parseError) {
               setIsErr(true)
-              setMsg('⚠ risk.json 现在是坏的（解析不了）。保存会先备份原文件，再按默认值重建。')
+              setNeedRebuild(true)
+              setMsg('⚠ risk.json 现在是坏的（解析不了）。**不会替你重建** —— 先修好文件；真要重建，按下面的「重建并保存」按钮，它会先把原文件备份一份。')
             }
             if (j.exists === false) {
               setIsErr(false)
@@ -153,6 +165,8 @@ window.__ModuleLoader__.load({
         // 口令不回显（GET 不返回 token）。输入框留空 = 不改动；只有真填了才覆盖。
         const body = Object.assign({}, risk)
         if (!body.token) delete body.token
+        // 文件坏了时，普通"保存"会被后端 409 拒掉；按下"重建并保存"才带这个标记
+        if (needRebuild) body.__rebuild = true
         fetch(B + '/risk', {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-ths-risk': '1' },
@@ -168,7 +182,8 @@ window.__ModuleLoader__.load({
             }
             setRisk(j.risk)
             setIsErr(false)
-            setMsg('已保存，脚本下次启动就会读到')
+            setMsg(j.rebuilt ? ('已重建并保存。原文件备份在 ' + (j.backup || '(备份失败)')) : '已保存，脚本下次启动就会读到')
+            setNeedRebuild(false)
           })
           .catch((e) => {
             setBusy(false)
@@ -300,7 +315,8 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { style: { margin: '22px 0 8px', display: 'flex', alignItems: 'center', gap: 12 } },
-          h('button', { style: S.btnSave, onClick: save, disabled: busy }, busy ? '保存中…' : '保存'),
+          h('button', { style: needRebuild ? S.btnWarn : S.btnSave, onClick: save, disabled: busy },
+            busy ? '保存中…' : (needRebuild ? '重建并保存（会先备份）' : '保存')),
           h('button', { style: S.btn, onClick: load, disabled: busy }, '重新读取'),
           msg ? h('span', { style: isErr ? S.bad : S.ok }, msg) : null,
         ),
