@@ -193,13 +193,14 @@ foreach ($it in $items) {
     $row = [ordered]@{ row = $idx }
     $filled = 0
     foreach ($c in $cols) {
-        # 按「单元格中心离列头中心最近」归属，而不是 X 区间包含：
-        # 区间法在列交界处有重叠带（下界放宽 4px、上界严格），同一个值会被左右两列各认领一次；
-        # 右对齐的数值列，单元格 X 还会比列头右移几十像素，宽度一变就跨列。
-        $cx = $c.X + $c.W / 2.0
+        # 按**左边界**归属，不按中心。
+        # 为什么：拿到的是 Text 节点的 rect，宽度是**文本本身的宽度**——
+        # 同一列里 "ag2702" 和 "ag2702-2602-C-8000" 这种长短不一时，中心会水平漂移，长文本能漂到隔壁列去。
+        # 而列头是从左边起算的，Text 的左边界不管文本多长都不动。
+        # 下界不放宽、上界严格，所以列交界处不会被两列各认领一次。
         $hit = @($cells |
-                Where-Object { [math]::Abs(($_.X + $_.W / 2.0) - $cx) -le ($c.W / 2.0 + 8) } |
-                Sort-Object { [math]::Abs(($_.X + $_.W / 2.0) - $cx) })
+                Where-Object { $_.X -ge $c.X -and $_.X -lt ($c.X + $c.W) } |
+                Sort-Object X)
         $v = if ($hit.Count -gt 0) { $hit[0].Name } else { '' }
         if ($v -ne '') { $filled++ }
         $row[$c.Name] = $v
