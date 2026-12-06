@@ -32,6 +32,52 @@ function Get-AppWindow {
     return @{ Handle = [IntPtr]$best.Current.NativeWindowHandle; El = $best; Pid = $p.Id }
 }
 
+# 互斥锁：act / stop / deals / position2 都会动同一个客户端界面，
+# 两条同时跑就是"一个读到 200 手空仓、另一个已经把它平了"→ close 变成反向开仓。
+# 用文件锁，超时自动失效（脚本被强杀时不会永久锁死）。
+$script:ThsLockFile = $null
+
+function Enter-ThsLock {
+    param([string]$Who = 'unknown', [int]$TimeoutSec = 60)
+    $dir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'ths-futures' } else { $env:TEMP }
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $lock = Join-Path $dir '.ths-lock'
+    if (Test-Path -LiteralPath $lock) {
+        $age = 9999.0
+        try { $age = ((Get-Date) - (Get-Item -LiteralPath $lock).LastWriteTime).TotalSeconds } catch { }
+        $who = ''
+        try { $who = (Get-Content -LiteralPath $lock -Raw).Trim() } catch { }
+        # 锁里带 pid：持有者进程已经没了，就是残留，直接接管——
+        # 不用等超时（脚本中途 exit 不会走清理，等 60 秒会白卡后续脚本）
+        $holderAlive = $false
+        if ($who -match 'pid=(\d+)') {
+            $hp = [int]$Matches[1]
+            $holderAlive = $null -ne (Get-Process -Id $hp -ErrorAction SilentlyContinue)
+        }
+        if ($holderAlive -and $age -lt $TimeoutSec) {
+            'ERR:LOCK_BUSY 另一个脚本正在操作界面（{0}，{1:N0} 秒前），这一轮不跑' -f $who, $age
+            'ERR 两个脚本同时动界面会让"读到的持仓"和"实际持仓"错位'
+            'ERR 确认没有别的脚本在跑，就手动删掉：' + $lock
+            exit 9
+        }
+        if (-not $holderAlive) {
+            'WARN 锁属于已退出的进程（{0}），接管' -f $who
+        } else {
+            'WARN 锁已经 {0:N0} 秒（超过 {1} 秒），当成卡死，接管' -f $age, $TimeoutSec
+        }
+    }
+    "$Who pid=$PID at=$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" | Set-Content -LiteralPath $lock -Encoding UTF8
+    $script:ThsLockFile = $lock
+    return $lock
+}
+
+function Exit-ThsLock {
+    if ($script:ThsLockFile -and (Test-Path -LiteralPath $script:ThsLockFile)) {
+        Remove-Item -LiteralPath $script:ThsLockFile -Force -ErrorAction SilentlyContinue
+    }
+    $script:ThsLockFile = $null
+}
+
 # 切页签（持仓 / 委托 / 成交 / 条件单 / 损盈单 / 资金 …）
 #
 # 踩过的两个坑：
