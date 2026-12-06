@@ -29,8 +29,29 @@ description: "读同花顺期货通（PC 客户端）的状态：持仓全貌、
 | `position2.ps1` | 持仓全貌（纯 UIA）：合约/方向/持仓/成本/浮盈/保证金/资金占比 | **不动鼠标** |
 | `position.ps1` | **兼容路径**：同上但走右键对话框，只在需要**最新价**时用 | 会右键+开关对话框 |
 
-另有三个不是"入口脚本"的共享文件：`common.ps1`（找窗口）、`lib.ps1`（键鼠注入/前台操作）、`ticks.ps1`（合约 tick 尺寸表）。
-`position2.ps1` 只引 `common.ps1`，不引 `lib.ps1`——它宣称不动鼠标，就不该把 `mouse_event` 那套编译进来。
+另有四个不是"入口脚本"的共享文件：`common.ps1`（找窗口/切页签/并发锁）、`lib.ps1`（键鼠注入/前台操作）、`ticks.ps1`（合约 tick 尺寸表）、`layout.ps1`（**和客户端版本绑死的东西全在这里**：表格 AutomationId、成交表列索引、持仓表列名、页签名）。
+`position2.ps1` 只引 `common.ps1` 和 `layout.ps1`，不引 `lib.ps1`——它宣称不动鼠标，就不该把 `mouse_event` 那套编译进来。
+
+## 客户端升级了先跑这个
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-layout.ps1
+```
+
+它把 `layout.ps1` 的定义和**实际界面**逐项对一遍：
+
+```
+OK   持仓表在，列头 21 个
+OK   持仓表列名全对
+OK   成交表在，列头 11 个
+OK   损盈单表在，列头 12 个
+LAYOUT_OK 界面上这几样和 layout.ps1 对得上
+```
+
+对不上就 `LAYOUT_MISMATCH` + exit 4，并列出**新增/消失了哪些列**。
+比"某次读数据读出莫名其妙的结果"早一步知道。
+
+客户端改版了 → 改 `layout.ps1` 一个文件就行，不用满仓库找。
 
 ## 用法
 
