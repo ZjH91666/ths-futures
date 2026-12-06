@@ -55,6 +55,23 @@ function Ok($r) {
 }
 
 # 成功失败共用一个 _meta 形状，消费方不用写两套字段假设
+# 三态：ok / partial / fail。**"读到了但可能不全"不能只藏在 warnings 里**——
+# AI 拿到 ok:true 就当干净的用了，而 warnings 是给人看的字符串。
+#   fail    = 读失败（ok:false，rows 为 null）
+#   partial = 有 missing（真的缺东西，别当全的用）
+#   ok      = 都没问题
+# degraded 单独标：有 warnings 但没 missing（数据可用，只是降级了，比如新浪挂了只剩东财）。
+function Get-ResultStatus([bool]$Ok) {
+    if (-not $Ok) { return 'fail' }
+    if (@($script:missing).Count -gt 0) { return 'partial' }
+    return 'ok'
+}
+function Get-ResultWhy([bool]$Ok) {
+    if (-not $Ok) { return '' }
+    if (@($script:missing).Count -gt 0) { return (@($script:missing) -join '；') }
+    if (@($script:warns).Count -gt 0) { return (@($script:warns) -join '；') }
+    return ''
+}
 function New-Meta {
     param($Columns, $Pairing, $RowCount, [bool]$Ok)
     [pscustomobject]([ordered]@{
@@ -67,6 +84,9 @@ function New-Meta {
             windowRestored = $script:restored
             warnings       = @($script:warns)
             missing        = @($script:missing)
+            status         = (Get-ResultStatus $Ok)
+            degraded       = (@($script:warns).Count -gt 0 -and @($script:missing).Count -eq 0)
+            why            = (Get-ResultWhy $Ok)
         })
 }
 

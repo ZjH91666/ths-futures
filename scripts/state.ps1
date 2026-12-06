@@ -137,6 +137,23 @@ function Get-PriceAbove($texts, $btn, $maxDy) {
     return ''
 }
 
+# 三态：ok / partial / fail。**"读到了但可能不全"不能只藏在 warnings 里**——
+# AI 拿到 ok:true 就当干净的用了，而 warnings 是给人看的字符串。
+#   fail    = 读失败（ok:false，rows 为 null）
+#   partial = 有 missing（真的缺东西，别当全的用）
+#   ok      = 都没问题
+# degraded 单独标：有 warnings 但没 missing（数据可用，只是降级了，比如新浪挂了只剩东财）。
+function Get-ResultStatus([bool]$Ok) {
+    if (-not $Ok) { return 'fail' }
+    if (@($script:missing).Count -gt 0) { return 'partial' }
+    return 'ok'
+}
+function Get-ResultWhy([bool]$Ok) {
+    if (-not $Ok) { return '' }
+    if (@($script:missing).Count -gt 0) { return (@($script:missing) -join '；') }
+    if (@($script:warns).Count -gt 0) { return (@($script:warns) -join '；') }
+    return ''
+}
 function Emit-Result($data, [bool]$ok, [string]$err) {
     if ($Json) {
         $meta = [ordered]@{
@@ -146,6 +163,9 @@ function Emit-Result($data, [bool]$ok, [string]$err) {
             windowRestored = $script:restored
             warnings       = @($script:warns)
             missing        = @($script:missing)
+            status         = (Get-ResultStatus $ok)
+            degraded       = (@($script:warns).Count -gt 0 -and @($script:missing).Count -eq 0)
+            why            = (Get-ResultWhy $ok)
         }
         if ($err) { $meta['error'] = $err }
         $payload = [pscustomobject]@{ ok = $ok; _meta = [pscustomobject]$meta; data = $data }
@@ -241,8 +261,9 @@ try {
         $lots = if ($lotsRaw -match '^\d+$') { $lotsRaw } else { '' }
         $price = if ($priceRaw -match '^\d+(\.\d+)?$') { $priceRaw } else { '' }
         if ($codeRaw -and $code -eq '') { $script:missing += ('面板品种框里是提示文字「{0}」，不是合约' -f $codeRaw) }
-        if ($priceRaw -and $price -eq '') { $script:missing += ('面板价格框里是提示文字「{0}」，不是数字' -f $priceRaw) }
-        if ($lotsRaw -and $lots -eq '') { $script:missing += ('面板手数框里是提示文字「{0}」' -f $lotsRaw) }
+        # 价格框空着显示占位「最新价」是**正常状态**（下单时留空 = 按市价），不是缺数据——放 warnings
+if ($priceRaw -and $price -eq '') { $script:warns += ('面板价格框是占位文字「{0}」（正常，表示没填价）' -f $priceRaw) }
+        if ($lotsRaw -and $lots -eq '') { $script:warns += ('面板手数框是占位文字「{0}」' -f $lotsRaw) }
 
         $data.panel = [ordered]@{ code = $code; lots = $lots; price = $price }
         Out-Line ('PANEL code={0} lots={1} price={2}' -f $code, $lots, $price)
@@ -315,7 +336,14 @@ try {
         } elseif (-not $buyP -or -not $sellP) {
             # 只缺一边：不瞎补。补错方向比留空更糟——留空至少看得见"这里没数"
             $miss = if (-not $buyP) { '买价' } else { '卖价' }
-            $script:missing += ('{0}（对应按钮已改名，无法锚定）' -f $miss)
+            # 读不到时先看**对应按钮在不在**：空头持仓下界面上根本没有「买多」（只有加空/锁仓/平空），
+            # 那不是"缺数据"，是本来就没有——进 warnings 而不是 missing，否则整份结果会被判成 partial。
+            $anchorTag = if (-not $buyP) { 'buy' } else { 'sell' }
+            if ($btns[$anchorTag]) {
+                $script:missing += ('{0}（按钮「{1}」在，但它上方没读到数字）' -f $miss, $btns[$anchorTag].Name)
+            } else {
+                $script:warns += ('{0}：当前没有对应的下单按钮（持仓状态下按钮会改名），不是缺数据' -f $miss)
+            }
         }
         if ($byPos) { $script:warns += '买卖价靠位置推断（两个按钮都没了，左右顺序可能不是买左卖右）' }
         if ($buyP -or $sellP) {

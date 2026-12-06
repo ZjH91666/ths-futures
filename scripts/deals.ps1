@@ -46,6 +46,23 @@ function Now-At { (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz') }
 # 列头预期：c2 时间 / c4 合约 / c7 成交价 / c9 手续费 / c10 成交量
 $EXPECT_COL = $Layout.DealExpect
 
+# 三态：ok / partial / fail。**"读到了但可能不全"不能只藏在 warnings 里**——
+# AI 拿到 ok:true 就当干净的用了，而 warnings 是给人看的字符串。
+#   fail    = 读失败（ok:false，rows 为 null）
+#   partial = 有 missing（真的缺东西，别当全的用）
+#   ok      = 都没问题
+# degraded 单独标：有 warnings 但没 missing（数据可用，只是降级了，比如新浪挂了只剩东财）。
+function Get-ResultStatus([bool]$Ok) {
+    if (-not $Ok) { return 'fail' }
+    if (@($script:missing).Count -gt 0) { return 'partial' }
+    return 'ok'
+}
+function Get-ResultWhy([bool]$Ok) {
+    if (-not $Ok) { return '' }
+    if (@($script:missing).Count -gt 0) { return (@($script:missing) -join '；') }
+    if (@($script:warns).Count -gt 0) { return (@($script:warns) -join '；') }
+    return ''
+}
 function Emit-Result($rows, $summary, [bool]$ok, [string]$err) {
     if ($Json) {
         $meta = [ordered]@{
@@ -55,6 +72,9 @@ function Emit-Result($rows, $summary, [bool]$ok, [string]$err) {
             windowRestored = $script:restored
             warnings       = @($script:warns)
             missing        = @($script:missing)
+            status         = (Get-ResultStatus $ok)
+            degraded       = (@($script:warns).Count -gt 0 -and @($script:missing).Count -eq 0)
+            why            = (Get-ResultWhy $ok)
             # rows 会被 -Limit 截断，但 summary 来自全表汇总行——两者口径不同，
             # 不标出来的话，消费方会把 summary.lots 当成"这 N 笔的合计"。
             limited        = $Limit
@@ -145,7 +165,8 @@ try {
         $script:missing += '成交表列头没读到（无法校验列位置）'
     } elseif ($colNames.Count -ne $colCount) {
         # 实测经常 14≠15（WPF 会把角头/全选列算进 HeaderItem），此时按索引比对本身就是错的
-        $script:missing += ('列头 {0} 个 ≠ 表格 {1} 列，跳过列位置校验' -f $colNames.Count, $colCount)
+        # 这是 WPF 把角头算进 ColumnCount 的**已知现象**，不是数据缺失——放 warnings
+$script:warns += ('列头 {0} 个 ≠ 表格 {1} 列，跳过列位置校验（WPF 角头，已知现象）' -f $colNames.Count, $colCount)
     } else {
         foreach ($idx in ($EXPECT_COL.Keys | Sort-Object)) {
             if ($idx -ge $colNames.Count) { continue }   # 列数不够时别越界索引
