@@ -178,13 +178,21 @@ function ConvertTo-ContractKey([string]$code) {
     # 为什么不能取后两位：12 月正好是 2601 和 2701 同时在挂的时候，
     # 只取后两位两边都是 01 -> key 撞车 -> 命中先遍历到的那行 -> 又变成"给错合约设止损"。
     # 后 3 位 = 月份 2 位 + 年份末位，既保住"同年份不同写法等价"，又保住"不同年份分开"。
-    if ($code -match '^([A-Za-z]+)(\d{3,4})$') {
-        $p = $Matches[1].ToUpper()
+    $code = ("$code").Trim().ToUpper()
+    if (-not $code) { return '' }
+    # 期货：品种 + 3~4 位数字
+    if ($code -match '^([A-Z]+)(\d{3,4})$') {
+        $p = $Matches[1]
         $n = $Matches[2]
-        $n3 = if ($n.Length -ge 3) { $n.Substring($n.Length - 3) } else { $n.PadLeft(3, '0') }
-        return ($p + '|' + $n3)
+        return ($p + '|' + $n.Substring($n.Length - 3))
     }
-    return $code.ToUpper()
+    # 期权：品种 + 3~4 位数字 + C/P + 行权价（MA2701P、MA701P2500）
+    # 以前这种直接 return 原串，导致 MA2701P 永远匹配不到表里的 MA701P。
+    if ($code -match '^([A-Z]+)(\d{3,4})([CP])(\d*)$') {
+        $p = $Matches[1]; $n = $Matches[2]; $cp = $Matches[3]; $k = $Matches[4]
+        return ($p + '|' + $n.Substring($n.Length - 3) + $cp + $k)
+    }
+    return $code
 }
 
 function Find-PositionItem {
@@ -236,7 +244,7 @@ if (-not ('ThsWinEnum.Native' -as [type])) {
     Add-Type -Namespace ThsWinEnum -Name Native -MemberDefinition @"
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, System.IntPtr lParam);
 public delegate bool EnumWindowsProc(System.IntPtr hWnd, System.IntPtr lParam);
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern int GetWindowText(System.IntPtr hWnd, System.Text.StringBuilder text, int count);
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetWindowTextW(System.IntPtr hWnd, System.Text.StringBuilder text, int count);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr hWnd);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint pid);
 "@
@@ -248,7 +256,7 @@ function Find-WindowHandleByTitle([string]$Pattern) {
     $cb = [ThsWinEnum.Native+EnumWindowsProc]{
         param($hWnd, $lParam)
         $sb = New-Object System.Text.StringBuilder 512
-        [void][ThsWinEnum.Native]::GetWindowText($hWnd, $sb, 512)
+        [void][ThsWinEnum.Native]::GetWindowTextW($hWnd, $sb, 512)
         $t = $sb.ToString()
         if ($t -and $t -match $Pattern -and [ThsWinEnum.Native]::IsWindowVisible($hWnd)) {
             $script:__thsWinFound = $hWnd
