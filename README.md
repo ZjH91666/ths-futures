@@ -17,6 +17,22 @@ UI Automation — positions, fills with fees, equity, quotes, **and order placem
 | ❌ 同花顺主客户端 / 手机 App / 网页版 | 没测过，几乎肯定不适用 |
 | ❌ 文华财经 / 博易大师 / 快期 / 券商自带客户端 | 不支持 |
 
+### ⚠️ 交易账户必须**嵌在行情端里**（不是独立交易客户端）
+
+这是使用前提，不是建议：
+
+| 要求 | 说明 |
+|---|---|
+| ✅ 交易账户登录在**「同花顺期货通」客户端内** | 行情、下单面板、持仓、委托、成交全在**同一个窗口**里 |
+| ❌ 独立的交易客户端（券商版、期货公司版、CTP 独立端） | **完全读不到**——脚本找的是 `happ.exe` 的窗口，别的进程它看不见 |
+| ❌ 只在网页/手机上有交易账户 | 同上 |
+
+**为什么**：这套脚本是**文字层**操作——读那个窗口里的文字和控件，点那个窗口里的按钮。
+交易账户没嵌在行情端里，就没有"那个窗口"可读可点。
+
+**怎么确认**：客户端底部能看到「模拟交易-你的账号」那一行（带权益/可用/使用率），
+并且「持仓 / 委托 / 成交 / 损盈单」几个页签里能看到真实的账户数据 —— 满足这两条就是对的。
+
 THS does ship an official API; this project is the *UI layer* alternative — it works on an
 already-logged-in desktop client, needs no API key, and can read things the API does not hand
 you directly (per-fill price and commission, position cost basis).
