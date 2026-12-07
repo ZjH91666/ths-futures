@@ -157,3 +157,56 @@ function Restore-WindowState {
         'WINDOW minimized_back (来之前是缩着的，还回去)'
     }
 }
+
+# ---------- 按「身份」找持仓行（2026-12-07 加）----------
+#
+# 为什么需要：stop.ps1 以前右键持仓是写死的「第一行」（$gr.Y + 56），
+# `-Code` 只用于事后校验——多行持仓时会给**错的合约**设止损。
+# 根子不是"选错行"，而是**拿坐标当身份**：位置会漂移（行高 39→38/41、滚动、缩放），身份不会。
+#
+# 所以这里：
+#   ① 用 DataItem 元素**自己的 rect**，不推算行高
+#   ② 归一化成 (品种, 月份) 二元组比较，不截字符串猜年份
+#   ③ 找不到就返回 $null，**绝不退回第一行**
+
+function ConvertTo-ContractKey([string]$code) {
+    # FG2701 -> 'FG|01'；FG701 -> 'FG|01'；MA701 -> 'MA|01'
+    if ($code -match '^([A-Za-z]+)(\d{3,4})$') {
+        $p = $Matches[1].ToUpper()
+        $n = $Matches[2]
+        # 3 位 = 月份 2 位 + ？ → 取后两位；4 位 = 年份 2 位 + 月份 2 位 → 取后两位
+        # 两种都取后两位，就是 (品种, 月份)
+        $mm = $n.Substring($n.Length - 2)
+        return ($p + '|' + $mm)
+    }
+    return $code.ToUpper()
+}
+
+function Find-PositionItem {
+    param($Win, [string]$Code, $Layout)
+    # 返回 @{ El; Rect; Matched } 或 $null
+    if (-not $Code) { return $null }
+    $AE = [System.Windows.Automation.AutomationElement]
+    $TS = [System.Windows.Automation.TreeScope]
+    $gc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataGrid)
+    $tc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+    $dc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)
+    $want = ConvertTo-ContractKey $Code
+
+    foreach ($g in $Win.FindAll($TS::Descendants, $gc)) {
+        try { if ($g.Current.AutomationId -ne $Layout.PositionGrid) { continue } } catch { continue }
+        foreach ($it in $g.FindAll($TS::Descendants, $dc)) {
+            try {
+                $r = $it.Current.BoundingRectangle
+                if ([double]::IsNaN($r.X) -or $r.Width -le 0) { continue }
+                foreach ($cell in $it.FindAll($TS::Descendants, $tc)) {
+                    $cn = [string]$cell.Current.Name
+                    if ($cn -and (ConvertTo-ContractKey $cn) -eq $want) {
+                        return [pscustomobject]@{ El = $it; Rect = $r; Matched = $cn }
+                    }
+                }
+            } catch { continue }
+        }
+    }
+    return $null
+}

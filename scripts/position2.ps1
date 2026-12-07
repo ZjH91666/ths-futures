@@ -156,6 +156,10 @@ foreach ($hh in $pos.FindAll($TS::Descendants, $hc)) {
         if ($t) { $nm = $t.Current.Name }
     }
     if (-not $nm) { continue }
+    # 列头点过排序后会带箭头（「品种↓」）——那是 UI 状态。
+    # **在这里剥**，因为行数据的字段名就是从 $nm 来的；只在校验时剥不够。
+    $nm = ($nm -replace '[\u2193\u2191\u25B2\u25BC]\s*$', '').Trim()
+    if (-not $nm) { continue }
     $cols += [pscustomobject]@{ Name = $nm; X = [int]$r.X; W = [int]$r.Width }
 }
 $cols = @($cols | Sort-Object X)
@@ -225,9 +229,18 @@ foreach ($it in $items) {
         $row[$c.Name] = $v
     }
 
+    # 持仓表的最后一行是**汇总行**（只有 逐笔浮盈/价值/盯市浮盈 等几格），不是持仓。
+    # 判据：没有「合约号」。不排掉它的话，3 行持仓会被当成"第 3 行只读到 3 格"→ 误报 partial。
+    $isSummaryRow = (-not $row['合约号'])
+    if ($isSummaryRow) {
+        # 汇总行有用，单独记下来（总浮盈/总市值），但不算持仓、不参与缺格判定
+        $summaryRow = [pscustomobject]@{ 逐笔浮盈 = $row['逐笔浮盈']; 价值 = $row['价值']; 盯市浮盈 = $row['盯市浮盈'] }
+        continue
+    }
     # 半张表比全空更难发现：列头在、值却大面积读不到（被遮挡/还没渲染完）
+    # **这要进 missing 不是 warnings**：那行大部分字段是空的，拿它做判断会得出错的结论。
     if ($cols.Count -gt 0 -and $filled -lt [math]::Ceiling($cols.Count / 2)) {
-        $script:warns += ('第 {0} 行只读到 {1}/{2} 个有值的格，可能没渲染完或被遮挡' -f $idx, $filled, $cols.Count)
+        $script:missing += ('第 {0} 行只读到 {1}/{2} 个有值的格（没渲染完或被遮挡）' -f $idx, $filled, $cols.Count)
     }
     $out += [pscustomobject]$row
 }
