@@ -225,3 +225,44 @@ function Find-PositionItem {
     }
     return $hits[0]
 }
+
+# ---------- 按标题找窗口（EnumWindows 版）----------
+#
+# 为什么不用 UIA 的 RootElement.FindAll：它只返回**顶级 UI 窗口**，
+# 而「委托确认」这种模态框虽然 `IsWindowVisible=True`、有独立 HWND，
+# 却不在 RootElement 的 Children 里（实测：RootElement 只看到「同花顺期货通」）。
+# EnumWindows 能看到它，再用 AutomationElement.FromHandle 拿 UIA 元素。
+if (-not ('ThsWinEnum.Native' -as [type])) {
+    Add-Type -Namespace ThsWinEnum -Name Native -MemberDefinition @"
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, System.IntPtr lParam);
+public delegate bool EnumWindowsProc(System.IntPtr hWnd, System.IntPtr lParam);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern int GetWindowText(System.IntPtr hWnd, System.Text.StringBuilder text, int count);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr hWnd);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint pid);
+"@
+}
+
+function Find-WindowHandleByTitle([string]$Pattern) {
+    # 返回第一个标题匹配的可见 HWND；找不到返回 [IntPtr]::Zero
+    $found = [IntPtr]::Zero
+    $cb = [ThsWinEnum.Native+EnumWindowsProc]{
+        param($hWnd, $lParam)
+        $sb = New-Object System.Text.StringBuilder 512
+        [void][ThsWinEnum.Native]::GetWindowText($hWnd, $sb, 512)
+        $t = $sb.ToString()
+        if ($t -and $t -match $Pattern -and [ThsWinEnum.Native]::IsWindowVisible($hWnd)) {
+            $script:__thsWinFound = $hWnd
+            return $false
+        }
+        return $true
+    }
+    $script:__thsWinFound = [IntPtr]::Zero
+    [void][ThsWinEnum.Native]::EnumWindows($cb, [IntPtr]::Zero)
+    return $script:__thsWinFound
+}
+
+function Get-WindowElementByTitle([string]$Pattern) {
+    $h = Find-WindowHandleByTitle $Pattern
+    if ($h -eq [IntPtr]::Zero) { return $null }
+    try { return [System.Windows.Automation.AutomationElement]::FromHandle($h) } catch { return $null }
+}
