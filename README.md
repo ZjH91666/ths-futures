@@ -1,4 +1,4 @@
-# ths-futures
+﻿# ths-futures
 
 <h3 align="center">⚠️ 仅限模拟盘 / 虚拟盘 ⚠️</h3>
 
@@ -7,7 +7,7 @@
 <p align="center"><img alt="simulation only" src="https://img.shields.io/badge/%E4%BB%85%E9%99%90%E6%A8%A1%E6%8B%9F%E7%9B%98-%E7%A6%81%E6%AD%A2%E5%AE%9E%E7%9B%98-red?style=for-the-badge"></p>
 
 Read the UI state of **同花顺期货通** (THS Futures, `happ.exe`, a WPF client) on Windows via
-UI Automation — positions, fills with fees, equity, quotes. **Read-only: no order code in this repo.**
+UI Automation — positions, fills with fees, equity, quotes, **and order placement / stop orders**.
 
 ## Supported software — exactly one
 
@@ -27,15 +27,34 @@ you directly (per-fill price and commission, position cost basis).
 ## ⚠️ 使用前必读
 
 1. **只在虚拟盘（模拟盘）里用。** 这套工具是为模拟盘写的，**不要用于实盘**。非要试实盘：先用模拟盘跑满一周、每次自己核对数据，盈亏与合规责任全部由你承担。完整条款见 [DISCLAIMER.md](DISCLAIMER.md)。
-2. **只读** —— 这个仓库里没有下单、没有止损、没有撤单的代码。
+2. **含写操作** —— 这个仓库里有下单（`act.ps1`）、止损（`stop.ps1`）、撤单（`cancel-order.ps1`）的代码。所有写操作默认**拒单**（`risk.json` 里 `mode: "readonly"`），要发真单必须自己改成 `auto` 并填口令。**改之前先读 `docs/风险与参数.md`。**
 3. **窗口不能最小化** —— 最小化时 UIA 读不到内容。脚本会尝试自动还原并记一条 `warnings`，但还原可能失败（窗口被别的东西锁住时），失败会明确告诉你「读到的可能不全」。
 4. **读持仓默认用 `position2.ps1`**（纯 UIA，不动鼠标）；`position.ps1` 会右键并开关止损对话框，只在需要**最新价**时用，跑的时候别动鼠标。
 5. **不构成投资建议** —— 期货有高风险，可能损失全部本金。
-6. **界面版本一变就可能失效** —— 失效是安全的（找不到元素 / 行数为 0），不会误操作。
+6. **界面版本一变就可能失效** —— 只读脚本失效是安全的（找不到元素 / 行数为 0）。**写操作脚本失效时的安全性取决于它停在哪一步**：所有路径都是「不确定就停」，但停之前可能已经点了按钮——所以写操作后**必须看返回的结果码**（`ORDER_OK` / `ORDER_FAILED` / `ORDER_UNCONFIRMED`），`UNCONFIRMED` 绝不代表失败，先对账再动手。
 
 完整中文说明：[docs/使用说明.md](docs/使用说明.md)
 
 ---
+
+## 这个仓库不管什么
+
+写清楚，省得两边都费劲：
+
+| | |
+|---|---|
+| ❌ **不接定制** | 缺什么自己加。代码全在这里，`layout.ps1` 是唯一需要跟着客户端版本改的地方 |
+| ❌ **不保证兼容同花顺未来版本** | 界面一变就可能全挂。跑 `scripts/check-layout.ps1` 能诊断出哪几样对不上 |
+| ❌ **不接 PR 里的新功能** | 修 bug 的 PR 会看；"能不能加个 XX"这类不接 |
+| ❌ **不回答"能不能帮我跑一下"** | 这是本地脚本，跑在你自己的机器上，我没法替你看屏幕 |
+| ✅ **欢迎 fork 自己改** | MIT，随便改，改完不用告诉我 |
+
+**为什么是这个态度**：这套东西是**给自己玩的**，开源是顺手。它和同花顺客户端版本绑得很死
+（AutomationId、列数、按钮文字、布局锚点），每升一次客户端就可能要修。
+把它当成"一个能跑的例子"，而不是"一个会被维护的产品"。
+
+> 坏了怎么办：`powershell -File scripts\check-layout.ps1`，它会告诉你哪几样和界面不一致。
+> 通常改 `layout.ps1` 里对应的一行就好。
 
 ## 为什么值得存在
 
@@ -87,7 +106,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1      # 
 
 ## 不能做什么
 
-- **不下单、不设止损**。这个包里现在没有任何写操作代码（写操作那一半验完再放，见下面那张表）。
+- **写操作默认关着**。`risk.json` 的 `mode` 默认是 `readonly`，要真单必须自己改成 `auto` 并填 `token`。
 - 不读自选表行情行、K 线、五档（整块位图，UIA 零节点）。
 - 不做技术分析、不给交易建议。
 
@@ -106,8 +125,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1      # 
 | 闸门 | | `risk.ps1` + `risk.json`（总开关、手数上限、持仓上限、白名单、时段、口令） |
 | 自检与辅助 | | `preflight.ps1` `specs.ps1` `baseline.ps1` `roll-check.ps1` `win.ps1` |
 
-所以：**现在 clone 下来只能看，不能下单。** 等写操作那一半验完，会整批放进同一个仓库，
-届时首页那条红字横幅照旧——只用于模拟盘。
+**写操作也在这个仓库里了**（`act.ps1` / `stop.ps1` / `cancel-order.ps1` / `risk.ps1`）。
+但它们**默认全是只读模式**（`risk.json` 里 `mode: "readonly"`）——要发真单得自己改成 `auto` 并填口令。
+首页那条红字横幅照旧：**只用于模拟盘**。
 
 设置面板是给「自己有下单脚本、想加一道闸门」的人留的接口，现在装着也能用。
 
@@ -118,7 +138,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\position.ps1      # 
 **它没有唤醒功能。** 不设定时器、不监听事件、**不会主动叫醒任何会话**，也不会自己盯盘或到点跑脚本。
 你打开设置页它才渲染，点保存才写文件。想要「自动看盘 / 自动下单」，得**自己挂 DSH 的定时任务**让 agent 到点醒来跑脚本——插件只管配置，不管调度。
 
-**本仓库不含下单脚本**（`act.ps1` / `stop.ps1` 没开源），所以这个面板对纯只读用法没有作用。它是留给「自己有下单脚本、想给脚本加一道闸门」的人的：只要你的脚本读同一份 `risk.json` 并按字段拒绝，面板就能用。
+**这个面板管的就是本仓库自己的写操作**：只要 `risk.json` 里的 `mode` 是 `auto`，
+`act.ps1` / `stop.ps1` 每次启动都先读它，不满足就拒绝执行（改完立即生效，不用重启任何东西）。
+你自己写的脚本如果也读同一份 `risk.json` 并按字段拒绝，同样能复用这个面板。
 
 装法：
 
@@ -267,8 +289,9 @@ deals-YYYYMMDD-HHmmss.csv  deals.ps1 -Csv 的存档
 
 ## 免责
 
-只读工具，不构成投资建议。界面布局随版本变化，脚本可能失效——失效时表现为找不到元素或行数为 0，
-**不会误操作**（因为没有任何写操作）。
+不构成投资建议。界面布局随版本变化，脚本可能失效——只读脚本失效时表现为找不到元素或行数为 0；
+**写操作脚本失效时安全性取决于停在哪一步**：所有路径都是「不确定就停」，但停之前可能已经点了按钮。
+所以每次写操作后必须看结果码，`ORDER_UNCONFIRMED` 绝不代表失败，先对账再动手。
 
 ## ⚠️ 仅限模拟盘
 
