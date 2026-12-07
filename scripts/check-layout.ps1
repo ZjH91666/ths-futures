@@ -27,6 +27,7 @@ function Good([string]$msg) { $script:good += $msg }
 $a = Get-AppWindow
 if (-not $a) { 'ERR:NO_WINDOW'; exit 1 }
 $win = $a.El
+Remember-WindowState $a.Handle | Out-Null
 if ([RealIn]::IsIconic($a.Handle)) {
     [RealIn]::ShowWindow($a.Handle, 9) | Out-Null
     Start-Sleep -Milliseconds 900
@@ -141,3 +142,6 @@ if ($bad.Count -eq 0) {
 }
 'LAYOUT_MISMATCH {0} 项对不上——客户端可能升级了，改 layout.ps1' -f $bad.Count
 exit 4
+
+# 只读脚本：借完还（来之前是缩着的就缩回去）
+Restore-WindowState | Out-Null

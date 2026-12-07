@@ -107,6 +107,7 @@ try {
     $a = Get-AppWindow
     if (-not $a) { Emit-Fail 'NO_WINDOW' '找不到同花顺期货通窗口（happ.exe 没开或没登录）' }
     $win = $a.El
+Remember-WindowState $a.Handle | Out-Null
     if ([RealIn]::IsIconic($a.Handle)) {
         [RealIn]::ShowWindow($a.Handle, 9) | Out-Null
         Start-Sleep -Milliseconds 900
@@ -291,3 +292,6 @@ try {
     Out-Line 'WARN UIA 抖动很常见，直接重跑一次；连续失败再查界面版本'
     Emit-Result $null $null $false ('UNEXPECTED ' + $msg)
 }
+
+# 只读脚本：借完还（来之前是缩着的就缩回去）
+Restore-WindowState | Out-Null

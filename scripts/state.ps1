@@ -171,6 +171,8 @@ function Emit-Result($data, [bool]$ok, [string]$err) {
         $payload = [pscustomobject]@{ ok = $ok; _meta = [pscustomobject]$meta; data = $data }
         ConvertTo-Json -InputObject $payload -Depth 8
     }
+    # 只读脚本：借完还（来之前是缩着的就缩回去）。写操作脚本**绝不能**这么做。
+    Restore-WindowState | Out-Null
     exit $(if ($ok) { 0 } else { 1 })
 }
 
@@ -199,16 +201,14 @@ try {
     $h = $a.Handle
     $win = $a.El
 
-    $wasIconic = [bool][ThsWin32.Native]::IsIconic($h)
+    # 窗口"借还"：来之前缩着就临时还原，结尾 Restore-WindowState 还回去（只读脚本的规矩）
+    $wasIconic = Save-WindowState $h
     if ($wasIconic) {
-        [ThsWin32.Native]::ShowWindow($h, 9) | Out-Null
-        Start-Sleep -Milliseconds 900
         $script:restored = $true
-        $script:warns += '窗口曾最小化，已尝试还原'
-        Out-Line 'WINDOW restored_from_minimized'
+        $script:warns += '窗口曾最小化，已临时还原（跑完会缩回去）'
     }
     # 还原是「尝试」，不是「成功」——重新问一次，别把"我以为"写进结构化数据
-    $stillIconic = [bool][ThsWin32.Native]::IsIconic($h)
+    $stillIconic = [bool][ThsWinComm.Native]::IsIconic($h)
     if ($wasIconic -and $stillIconic) {
         $script:warns += '还原失败，窗口仍是最小化（读到的可能不全）'
     }

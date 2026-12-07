@@ -107,3 +107,53 @@ function Select-Tab {
     }
     return $false
 }
+
+# ---------- 窗口"借还"规则（2026-12-07 按岸的建议加）----------
+#
+# 原则：**只借，不重摆**。脚本不该替主人决定屏幕长什么样。
+#
+#   来之前窗口是缩着的  → 跑完缩回去
+#   来之前窗口是开着的  → 跑完保持开着
+#
+# 例外：**写操作绝不能缩**（act / stop 的 -Confirm、-Cancel）。
+#   ① 主人可能在看你操作，缩掉等于关掉他观察你的窗口
+#   ② 万一有残留对话框（确认框没关干净），缩窗口会把它**藏起来**——藏起来比看见危险
+#   ③ 出了单，结果要马上能看
+#
+# 用法：
+#   只读脚本：开头 Save-WindowState，结尾 Restore-WindowState
+#   写操作脚本：只开头还原，**结尾不还**
+if (-not ('ThsWinComm.Native' -as [type])) {
+    Add-Type -Namespace ThsWinComm -Name Native -MemberDefinition @"
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);
+"@
+}
+$script:ThsWinHandle = [IntPtr]::Zero
+$script:ThsWinWasIconic = $false
+
+function Save-WindowState($h) {
+    $script:ThsWinHandle = $h
+    $script:ThsWinWasIconic = [ThsWinComm.Native]::IsIconic($h)
+    if ($script:ThsWinWasIconic) {
+        [ThsWinComm.Native]::ShowWindow($h, 9) | Out-Null    # SW_RESTORE
+        Start-Sleep -Milliseconds 900
+        'WINDOW restored_from_minimized'
+    }
+    return $script:ThsWinWasIconic
+}
+
+# 只记原状、不动窗口（配合各脚本已有的还原逻辑用，最小侵入）
+function Remember-WindowState($h) {
+    $script:ThsWinHandle = $h
+    $script:ThsWinWasIconic = [ThsWinComm.Native]::IsIconic($h)
+    return $script:ThsWinWasIconic
+}
+
+function Restore-WindowState {
+    # 只读脚本结尾调这个：借完还。写操作**别调**。
+    if ($script:ThsWinWasIconic -and $script:ThsWinHandle -ne [IntPtr]::Zero) {
+        [ThsWinComm.Native]::ShowWindow($script:ThsWinHandle, 6) | Out-Null   # SW_MINIMIZE
+        'WINDOW minimized_back (来之前是缩着的，还回去)'
+    }
+}

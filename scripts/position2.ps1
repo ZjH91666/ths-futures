@@ -108,6 +108,7 @@ function Emit-Fail([string]$code, [string]$msg) {
 $a = Get-AppWindow
 if (-not $a) { Emit-Fail 'NO_WINDOW' '找不到同花顺期货通窗口（happ.exe 没开或没登录）' }
 $win = $a.El
+Remember-WindowState $a.Handle | Out-Null
 if ([ThsWin32.Native]::IsIconic($a.Handle)) {
     [ThsWin32.Native]::ShowWindow($a.Handle, 9) | Out-Null
     Start-Sleep -Milliseconds 900
@@ -251,3 +252,6 @@ foreach ($r in $out) {
         $r.row, $r.合约号, $r.多空, $r.总仓, $r.可用, $r.开仓均价, $r.逐笔浮盈, $r.浮盈比例, $r.保证金, $r.资金占比
 }
 'DONE'
+
+# 只读脚本：借完还（来之前是缩着的就缩回去）
+Restore-WindowState | Out-Null
