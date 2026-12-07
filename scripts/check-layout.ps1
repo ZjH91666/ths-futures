@@ -61,14 +61,16 @@ if (Select-Tab $win $Layout.TabPosition) {
     } else {
         $cols = @(Get-GridCols $g)
         Good ('持仓表在，列头 {0} 个' -f $cols.Count)
-        $expect = @($Layout.PositionColumns)
-        if (($cols -join '|') -ne ($expect -join '|')) {
-            $added = @($cols | Where-Object { $expect -notcontains $_ })
-            $gone = @($expect | Where-Object { $cols -notcontains $_ })
-            Bad ('持仓表列对不上：实际 {0} 列 / 预期 {1} 列；新增[{2}] 消失[{3}]' -f `
-                    $cols.Count, $expect.Count, ($added -join ','), ($gone -join ','))
+        # **只查必需列在不在，不要求全等**。
+        # TAS仓位/TAS成本 只在「有持仓且合约支持 TAS」时出现：比赛号持 i2701 时 21 列，
+        # 测试号空仓时 19 列，同一个客户端。比全等会天天误报。
+        $required = @($Layout.PositionRequired)
+        $gone = @($required | Where-Object { $cols -notcontains $_ })
+        if ($gone.Count -gt 0) {
+            Bad ('持仓表缺关键列：{0}（实际 {1} 列：{2}）' -f ($gone -join ','), $cols.Count, ($cols -join ','))
         } else {
-            Good '持仓表列名全对'
+            $extra = @($cols | Where-Object { $required -notcontains $_ })
+            Good ('持仓表关键列都在（共 {0} 列；可选列：{1}）' -f $cols.Count, $(if ($extra.Count -gt 0) { $extra -join ',' } else { '无' }))
         }
     }
 } else {
@@ -131,6 +133,7 @@ if ($Json) {
         bad   = @($bad)
     }
     ConvertTo-Json -InputObject $payload -Depth 4
+    Restore-WindowState | Out-Null
     exit $(if ($bad.Count -eq 0) { 0 } else { 4 })
 }
 
@@ -138,10 +141,9 @@ foreach ($g in $good) { Out-Line ('OK   {0}' -f $g) }
 foreach ($b in $bad) { Out-Line ('BAD  {0}' -f $b) }
 if ($bad.Count -eq 0) {
     Out-Line 'LAYOUT_OK 界面上这几样和 layout.ps1 对得上'
+    Restore-WindowState | Out-Null
     exit 0
 }
 'LAYOUT_MISMATCH {0} 项对不上——客户端可能升级了，改 layout.ps1' -f $bad.Count
-exit 4
-
-# 只读脚本：借完还（来之前是缩着的就缩回去）
 Restore-WindowState | Out-Null
+exit 4

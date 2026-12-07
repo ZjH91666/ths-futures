@@ -165,11 +165,11 @@ if ($cols.Count -eq 0) { Emit-Fail 'NO_COLUMNS' '持仓表在，但列头一个�
 
 # 列头点过排序后会带箭头（「品种↓」）——那是 UI 状态，不是界面变更，先剥掉再比
 $gotNames = @($cols | ForEach-Object { ($_.Name -replace '[\u2193\u2191\u25B2\u25BC]\s*$', '').Trim() })
-if (($gotNames -join '|') -ne ($EXPECTED_COLUMNS -join '|')) {
-    $script:warns += ('列名/列数与预期不符——预期 [{0}]，实际 [{1}]' -f ($EXPECTED_COLUMNS -join ','), ($gotNames -join ','))
-    # 少一列/改个名，那列的值会静默落空——得让调用方知道缺了什么
-    $missingCols = @($EXPECTED_COLUMNS | Where-Object { $gotNames -notcontains $_ })
-    if ($missingCols.Count -gt 0) { $script:missing += ('持仓表缺列：' + ($missingCols -join '、')) }
+if (@($Layout.PositionRequired) | Where-Object { $gotNames -notcontains $_ }) {
+    # **只查必需列在不在，不要求全等**：TAS仓位/TAS成本 只在「有持仓且合约支持 TAS」时出现，
+    # 空仓时客户端只给 19 列。比全等会天天误报，把真正的问题淹掉。
+    $missingCols = @(@($Layout.PositionRequired) | Where-Object { $gotNames -notcontains $_ })
+    $script:missing += ('持仓表缺关键列：{0}（实际 {1} 列）' -f ($missingCols -join ','), $gotNames.Count)
 }
 
 # ---------- 行 ----------
