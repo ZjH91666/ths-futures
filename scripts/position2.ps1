@@ -162,7 +162,8 @@ $cols = @($cols | Sort-Object X)
 # 列头一个都读不到 = 拿不到任何字段名，硬输出就是一堆空值，直接算失败
 if ($cols.Count -eq 0) { Emit-Fail 'NO_COLUMNS' '持仓表在，但列头一个都读不到（界面结构变了）' }
 
-$gotNames = @($cols | ForEach-Object { $_.Name })
+# 列头点过排序后会带箭头（「品种↓」）——那是 UI 状态，不是界面变更，先剥掉再比
+$gotNames = @($cols | ForEach-Object { ($_.Name -replace '[\u2193\u2191\u25B2\u25BC]\s*$', '').Trim() })
 if (($gotNames -join '|') -ne ($EXPECTED_COLUMNS -join '|')) {
     $script:warns += ('列名/列数与预期不符——预期 [{0}]，实际 [{1}]' -f ($EXPECTED_COLUMNS -join ','), ($gotNames -join ','))
     # 少一列/改个名，那列的值会静默落空——得让调用方知道缺了什么

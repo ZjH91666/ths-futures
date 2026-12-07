@@ -42,8 +42,13 @@ function Get-GridByAid($aid) {
 
 function Get-GridCols($g) {
     $hc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::HeaderItem)
-    # 过滤空列头：UI 里常有一个没名字的（角头/占位列），它不是真的数据列
-    return @($g.FindAll($TS::Descendants, $hc) | ForEach-Object { $_.Current.Name } | Where-Object { $_ -ne '' })
+    # 两件事必须做对：
+    #   ① 过滤空列头——UI 里常有一个没名字的（角头/占位列），它不是真的数据列
+    #   ② **剥掉排序箭头**——点过某列排序后，列头会变成「品种↓」，那是 UI 状态不是界面变更，
+    #      不剥的话每次点过排序都会报 LAYOUT_MISMATCH，把真正的问题淹掉（这坑真踩了）
+    return @($g.FindAll($TS::Descendants, $hc) |
+            ForEach-Object { ($_.Current.Name -replace '[↓↑▲▼◀▶]\s*$', '').Trim() } |
+            Where-Object { $_ -ne '' })
 }
 
 # ---------- 1) 持仓表（切到持仓页签）----------
