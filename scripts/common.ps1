@@ -170,14 +170,19 @@ function Restore-WindowState {
 #   ③ 找不到就返回 $null，**绝不退回第一行**
 
 function ConvertTo-ContractKey([string]$code) {
-    # FG2701 -> 'FG|01'；FG701 -> 'FG|01'；MA701 -> 'MA|01'
+    # 取**后 3 位**，不是后 2 位。
+    #   FG701  (27年1月) -> FG|701
+    #   FG2701 (27年1月) -> FG|701   同一个合约，两种写法仍然相等
+    #   FG2601 (26年1月) -> FG|601   不同年份**分开**
+    #
+    # 为什么不能取后两位：12 月正好是 2601 和 2701 同时在挂的时候，
+    # 只取后两位两边都是 01 -> key 撞车 -> 命中先遍历到的那行 -> 又变成"给错合约设止损"。
+    # 后 3 位 = 月份 2 位 + 年份末位，既保住"同年份不同写法等价"，又保住"不同年份分开"。
     if ($code -match '^([A-Za-z]+)(\d{3,4})$') {
         $p = $Matches[1].ToUpper()
         $n = $Matches[2]
-        # 3 位 = 月份 2 位 + ？ → 取后两位；4 位 = 年份 2 位 + 月份 2 位 → 取后两位
-        # 两种都取后两位，就是 (品种, 月份)
-        $mm = $n.Substring($n.Length - 2)
-        return ($p + '|' + $mm)
+        $n3 = if ($n.Length -ge 3) { $n.Substring($n.Length - 3) } else { $n.PadLeft(3, '0') }
+        return ($p + '|' + $n3)
     }
     return $code.ToUpper()
 }
@@ -193,6 +198,10 @@ function Find-PositionItem {
     $dc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)
     $want = ConvertTo-ContractKey $Code
 
+    # **收集全部命中，不只返回第一个**。
+    # 就算哪天归一化又出新花样，"匹配到多行"也绝不能变成"随便点一行"——
+    # 不确定的时候不许猜，这是这套工具的一条底线。
+    $hits = @()
     foreach ($g in $Win.FindAll($TS::Descendants, $gc)) {
         try { if ($g.Current.AutomationId -ne $Layout.PositionGrid) { continue } } catch { continue }
         foreach ($it in $g.FindAll($TS::Descendants, $dc)) {
@@ -202,11 +211,17 @@ function Find-PositionItem {
                 foreach ($cell in $it.FindAll($TS::Descendants, $tc)) {
                     $cn = [string]$cell.Current.Name
                     if ($cn -and (ConvertTo-ContractKey $cn) -eq $want) {
-                        return [pscustomobject]@{ El = $it; Rect = $r; Matched = $cn }
+                        $hits += [pscustomobject]@{ El = $it; Rect = $r; Matched = $cn }
+                        break
                     }
                 }
             } catch { continue }
         }
     }
-    return $null
+    if ($hits.Count -eq 0) { return $null }
+    if ($hits.Count -gt 1) {
+        # 用一个明确的对象表示歧义，调用方必须处理
+        return [pscustomobject]@{ Ambiguous = $true; Hits = $hits }
+    }
+    return $hits[0]
 }
