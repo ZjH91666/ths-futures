@@ -26,7 +26,11 @@ $violations = @()
 $infos = @()
 
 function Out-Line($t) { if (-not $Json) { $t } }
-function V([string]$code, [string]$msg) { $script:violations += ('{0} {1}' -f $code, $msg) }
+# 违规分三档，按"它会不会让你亏钱"排，不是按字母：
+#   !!  裸奔/超限——继续拿着就是在裸赌，最先处理
+#   !   资金占用过高——还能撑，但一个反抽就可能强平
+#   .   提醒——不影响安全
+function V([string]$code, [string]$msg, [string]$level = '.') { $script:violations += ('{0} {1} {2}' -f $level, $code, $msg) }
 
 # ---------- 拿规矩 ----------
 $risk = Get-RiskConfig
@@ -143,7 +147,7 @@ if ($null -eq $oldFp) {
 # ---------- 逐项体检 ----------
 # ① 裸奔：有持仓，一张止损单都没有
 if ($posOk -and $posRows.Count -gt 0 -and $stopRows -eq 0) {
-    V 'BARE_POSITION' ('有 {0} 行持仓，但一张止损单都没有——现在没有任何保护' -f $posRows.Count)
+    V 'BARE_POSITION' ('有 {0} 行持仓，但一张止损单都没有——现在没有任何保护' -f $posRows.Count) '!!'
 }
 
 # ② 孤儿：没有持仓，损盈单还挂着（它们触发时会变成反向开仓）
@@ -153,7 +157,7 @@ if ($posOk -and $posRows.Count -eq 0 -and $stopRows -gt 0) {
 
 # ③ 保证金占比超规矩
 if ($useRate -ge 0 -and $risk.maxMarginPct -gt 0 -and $useRate -gt $risk.maxMarginPct) {
-    V 'MARGIN_HIGH' ('资金使用率 {0}% > 规矩 {1}%' -f $useRate, $risk.maxMarginPct)
+    V 'MARGIN_HIGH' ('资金使用率 {0}% > 规矩 {1}%' -f $useRate, $risk.maxMarginPct) '!'
 }
 
 # ④ 持仓手数超上限（按合约号求和）
@@ -170,7 +174,7 @@ if ($posOk -and $risk.maxLotsHeld -ne -1 -and $risk.maxLotsHeld -gt 0) {
     }
     foreach ($k in $byCode.Keys) {
         if ($byCode[$k] -gt $risk.maxLotsHeld) {
-            V 'HELD_OVER_LIMIT' ('{0} 持 {1} 手 > 持仓上限 {2} 手' -f $k, $byCode[$k], $risk.maxLotsHeld)
+            V 'HELD_OVER_LIMIT' ('{0} 持 {1} 手 > 持仓上限 {2} 手' -f $k, $byCode[$k], $risk.maxLotsHeld) '!!'
         }
     }
 }
