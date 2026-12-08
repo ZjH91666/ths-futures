@@ -196,8 +196,10 @@ function ConvertTo-ContractKey([string]$code) {
 }
 
 function Find-PositionItem {
-    param($Win, [string]$Code, $Layout)
-    # 返回 @{ El; Rect; Matched } 或 $null
+    param($Win, [string]$Code, $Layout, [string]$Direction = '')
+    # 返回 @{ El; Rect; Matched; Dir } / @{ Ambiguous; Hits } / $null
+    # Direction: '' = 不挑方向；'long' = 只看多单行；'short' = 只看空单行
+    # 锁仓（同一合约一多一空）时，不指定方向会命中两行 → 必须由调用方指定，否则拒绝。
     if (-not $Code) { return $null }
     $AE = [System.Windows.Automation.AutomationElement]
     $TS = [System.Windows.Automation.TreeScope]
@@ -219,7 +221,17 @@ function Find-PositionItem {
                 foreach ($cell in $it.FindAll($TS::Descendants, $tc)) {
                     $cn = [string]$cell.Current.Name
                     if ($cn -and (ConvertTo-ContractKey $cn) -eq $want) {
-                        $hits += [pscustomobject]@{ El = $it; Rect = $r; Matched = $cn }
+                        # 方向判断：**扫完整行**，别在第一个 Text 就 break——
+                        # 「多/空」不一定排在最前面（实测第一格是「全平」），
+                        # 提前 break 会让 $rowDir 保持空，方向过滤整个失效。
+                        $rowDir = ''
+                        foreach ($c2 in $it.FindAll($TS::Descendants, $tc)) {
+                            $n2 = [string]$c2.Current.Name
+                            if ($n2 -eq '多') { $rowDir = 'long' }
+                            elseif ($n2 -eq '空') { $rowDir = 'short' }
+                        }
+                        if ($Direction -and $rowDir -ne $Direction) { break }
+                        $hits += [pscustomobject]@{ El = $it; Rect = $r; Matched = $cn; Dir = $rowDir }
                         break
                     }
                 }

@@ -14,6 +14,12 @@ $TickMap = @{
 }
 
 function Get-TickSize($code) {
+    # **返回 $null = "不知道"，不是"不限制"**。
+    # 期权/组合合约的最小变动价位按价格分档（深度虚值 0.5、实值 5），和期货的 1 不是一回事——
+    # 别猜，猜出来的 tick 会让"偏离 2 tick"这种判断通过。
+    # 期权/组合的几种写法都要认：g2702-C-8000（连字符）、MA701P（后缀 C/P）、MA701P2500（带行权价）
+    if ($code -match '-[CP]-') { return $null }
+    if ($code -match '^[A-Za-z]+\d{3,4}[CP]\d*$') { return $null }
     if ($code -match '^([A-Za-z]+)') {
         $p = $Matches[1].ToUpper()
         if ($TickMap.ContainsKey($p)) { return $TickMap[$p] }

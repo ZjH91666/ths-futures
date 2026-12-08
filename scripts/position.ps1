@@ -51,7 +51,7 @@ function Find-TextRect($win, $name) {
 function Close-Dialog($win, $bc) {
     $c = $null
     foreach ($b in $win.FindAll($TS::Descendants, $bc)) {
-        try { $r = $b.Current.BoundingRectangle; if ($b.Current.Name -eq '取消' -and [int]$r.Width -gt 0 -and [int]$r.Y -gt 1000) { $c = $r; break } } catch { }
+        try { $r = $b.Current.BoundingRectangle; if ($b.Current.Name -eq '取消' -and [int]$r.Width -gt 0 -and [int]$r.Y -gt ($winBottom - 500)) { $c = $r; break } } catch { }
     }
     if (-not $c) { return $false }
     Click-Real ([int]($c.X + $c.Width / 2)) ([int]($c.Y + $c.Height / 2))
@@ -84,6 +84,8 @@ if (-not $Force) {
 $a = Get-AppWindow
 if (-not $a) { 'ERR:NO_WINDOW'; exit 1 }
 $win = $a.El
+$winRect = $win.Current.BoundingRectangle
+$winBottom = $winRect.Y + $winRect.Height
 if ([RealIn]::IsIconic($a.Handle)) {
     'WINDOW 窗口是最小化的，正在自动还原…'
     [RealIn]::ShowWindow($a.Handle, 9) | Out-Null
@@ -99,7 +101,7 @@ $tabOk = $false
 foreach ($t in $win.FindAll($TS::Descendants, $ti)) {
     try {
         $r = $t.Current.BoundingRectangle
-        if ([int]$r.Y -gt 1140 -and [int]$r.Y -lt 1185 -and [int]$r.Width -gt 0) {
+        if ([int]$r.Width -gt 0) {
             foreach ($c in $t.FindAll($TS::Descendants, $tc)) {
                 if ($c.Current.Name -eq '持仓') { $sel = $null; if ($t.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sel)) { $sel.Select(); $tabOk = $true } }
             }
