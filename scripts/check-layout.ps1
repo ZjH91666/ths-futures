@@ -89,20 +89,19 @@ if (Select-Tab $win $Layout.TabTrade) {
         $gp = $null
         $colCount = -1
         try { if ($g.TryGetCurrentPattern([System.Windows.Automation.GridPattern]::Pattern, [ref]$gp)) { $colCount = [int]$gp.Current.ColumnCount } } catch { }
-        # 列头数和表格列数一致时，索引才有可比性
-        if ($cols.Count -eq $colCount) {
-            foreach ($idx in ($Layout.DealExpect.Keys | Sort-Object)) {
-                if ($idx -ge $cols.Count) { continue }
-                if ($cols[$idx] -ne $Layout.DealExpect[$idx]) {
-                    Bad ('成交表第 {0} 列是「{1}」，layout.ps1 写的是「{2}」' -f $idx, $cols[$idx], $Layout.DealExpect[$idx])
-                }
-            }
-            Good '成交表列位置对得上'
-        } else {
-            # 列头 14 个、表格 15 列是**已知现象**（WPF 会把角头/全选列算进 ColumnCount），
-            # 所以这里不算 BAD——真要比的是"列头自己对不对"，而那需要数量相等才有意义。
-            Good ('成交表列头 {0} 个 ≠ 表格 {1} 列（已知现象，索引不核）' -f $cols.Count, $colCount)
-        }
+          # ⚠️ **不能按索引比**：列头顺序和数据列顺序不是一一对应。
+          # 实测：HeaderItems 15 个但只有前 11 个有名字（后面 4 个空），
+          # 而 GetItem(row,2) 返回的其实是时间——按索引比会报"第 2 列是合约，预期时间"的假警报。
+          # 2026-12-08 客户端把「账号」「成交编号」去掉，HeaderItems 13→11，左移更明显。
+          # 改成**按名字找**：期望的列名都在表头里出现过就算对。
+          $nameSeq = @($cols | Where-Object { $_ })
+          $expectSeq = @($Layout.DealExpect.Keys | Sort-Object | ForEach-Object { $Layout.DealExpect[$_] })
+          $missingNames = @($expectSeq | Where-Object { $nameSeq -notcontains $_ })
+          if ($missingNames.Count -gt 0) {
+              Bad ('成交表缺这些列：{0}（实际：{1}）' -f ($missingNames -join ','), ($nameSeq -join ','))
+          } else {
+              Good ('成交表列都在（共 {0} 个；表格 {1} 列）' -f $nameSeq.Count, $colCount)
+          }
     }
 } else {
     Bad ('切不到「{0}」页签' -f $Layout.TabTrade)

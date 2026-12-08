@@ -89,6 +89,7 @@ function Emit-Result($rows, $summary, [bool]$ok, [string]$err) {
         }
         ConvertTo-Json -InputObject $payload -Depth 6
     }
+    Restore-WindowState | Out-Null
     exit $(if ($ok) { 0 } else { 1 })
 }
 
@@ -169,11 +170,17 @@ Remember-WindowState $a.Handle | Out-Null
         # 这是 WPF 把角头算进 ColumnCount 的**已知现象**，不是数据缺失——放 warnings
             # 已知布局差异（WPF 角头算进 ColumnCount），不是数据问题——不报、不进 warnings
     } else {
-        foreach ($idx in ($EXPECT_COL.Keys | Sort-Object)) {
-            if ($idx -ge $colNames.Count) { continue }   # 列数不够时别越界索引
-            if ($colNames[$idx] -ne $EXPECT_COL[$idx]) {
-                $script:warns += ('第 {0} 列是「{1}」，预期「{2}」——列顺序变了，字段可能对错' -f $idx, $colNames[$idx], $EXPECT_COL[$idx])
-            }
+        # ⚠️ **不能按索引比**：实测 HeaderItem 有 15 个，但只有前 11 个有名字（后面 4 个是空），
+        # 而且**列头顺序和数据列顺序不是一一对应**（GetItem(row,2) 返回的其实是时间，不是合约）。
+        # 按索引比会每次都报"第 2 列是合约，预期时间"——假警报，数据其实读得对。
+        #
+        # 2026-12-08 实测：names=[时间|品种|合约|买卖|开平|成交价|平仓盈亏|手续费|成交量|主场号|投保||||]
+        # 改成**按名字找**：期望的列名都在表头里出现过就算对；缺了才报。
+        $nameSeq = @($colNames | Where-Object { $_ })
+        $expectSeq = @($EXPECT_COL.Keys | Sort-Object | ForEach-Object { $EXPECT_COL[$_] })
+        $missingNames = @($expectSeq | Where-Object { $nameSeq -notcontains $_ })
+        if ($missingNames.Count -gt 0) {
+            $script:warns += ('表头里找不到这些列：{0}——列名可能变了，字段可能对错' -f ($missingNames -join '、'))
         }
     }
 
@@ -292,6 +299,3 @@ Remember-WindowState $a.Handle | Out-Null
     Out-Line 'WARN UIA 抖动很常见，直接重跑一次；连续失败再查界面版本'
     Emit-Result $null $null $false ('UNEXPECTED ' + $msg)
 }
-
-# 只读脚本：借完还（来之前是缩着的就缩回去）
-Restore-WindowState | Out-Null

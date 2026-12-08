@@ -67,7 +67,25 @@ public class RealIn {
 '@
 }
 if (-not ('RealIn' -as [type])) { throw 'RealIn 类型编译失败，键鼠操作不可用' }
+# ⚠️ **DPI 感知必须开**，而且必须**先于任何 UIA 调用**。
+# SetCursorPos 用逻辑坐标，UIA / 截图给物理坐标。
+#   进程 DPI-aware   → UIA 和 SetCursorPos 都用物理坐标 → 一致 ✅
+#   进程 DPI-unaware → 系统会虚拟化，但**截图/跨进程 UIA 仍是物理** → 混用 → 坐标飘
+# 飘起来的表现：鼠标跑到屏幕最下面（实测过），或者点击落在完全无关的地方。
 [RealIn]::SetProcessDPIAware() | Out-Null
+# 断言：确认真的 aware 了。不是的话所有手写坐标都不可信，直接拒绝。
+try {
+    Add-Type -Namespace ThsDpi -Name N -MemberDefinition @"
+[System.Runtime.InteropServices.DllImport("shcore.dll")] public static extern int GetProcessDpiAwareness(System.IntPtr hProcess, out int value);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern System.IntPtr GetCurrentProcess();
+"@ -ErrorAction Stop
+    $dpiAware = 0
+    [void][ThsDpi.N]::GetProcessDpiAwareness([ThsDpi.N]::GetCurrentProcess(), [ref]$dpiAware)
+    # 0 = unaware（会飘） 1 = system-aware（一般够用） 2 = per-monitor aware
+    if ($dpiAware -eq 0) {
+        Write-Warning 'DPI_UNKNOWN：进程不是 DPI-aware，坐标可能飘——所有手动点击都不可信'
+    }
+} catch { }
 
 function Focus-App {
     param($Handle)

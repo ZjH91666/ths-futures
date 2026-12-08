@@ -318,6 +318,33 @@ if (-not $PSBoundParameters.ContainsKey('MaxTicks')) { $MaxTicks = [int]$risk.ma
 }
 Assert-RiskGate -Risk $risk -Action $Action -Code $Code -Lots $Lots -Token $RiskToken
 
+# ---- 主区页签断言（**dry 也要查**）----
+# 主区不在「期货」页时，下单面板虽然还画着，但那块的点击会被父容器（自选表/套利页）吞掉——
+# 表现是 CLICK 打了但毫无反应，最后报 ORDER_UNCONFIRMED，人看不出真正原因。
+# 实测：自选页下点 712,1354（平仓按钮的位置）完全没反应，持仓和委托都不变。
+#
+# 判据：「自选」页会额外渲染一排 TabItem（自选/自选板块/多品种同列/板块同列/最近浏览），
+# 其中「自选」是选中的。只有自选页才出现这一排。
+$tabCondMain = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)
+$onWatchPage = $false
+foreach ($t in $win.FindAll($TS::Descendants, $tabCondMain)) {
+    try {
+        if ($t.Current.Name -eq '自选') {
+            $r0 = $t.Current.BoundingRectangle
+            $sp0 = $null
+            if ([int]$r0.Width -gt 0 -and [int]$r0.Y -gt 30 -and [int]$r0.Y -lt 70) {
+                if ($t.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sp0) -and $sp0.Current.IsSelected) { $onWatchPage = $true }
+            }
+        }
+    } catch { }
+}
+if ($onWatchPage) {
+    'ERR:MAIN_TAB_NOT_FUTURES 主区在「自选」页，下单面板的点击会被父容器吞掉'
+    'ERR 先把主区切到「期货」页（点顶部菜单的「期货」），这一单不发了'
+    exit 8
+}
+'MAIN_TAB ok（不在自选页）'
+
 # ---- -Price 格式检查：**无条件**、不依赖行情、不依赖 action ----
 # 以前放在 if ($book) 的 elseif 链里，于是行情掉线 / 平仓 / -Force 时根本不查，
 # 带空格或千分位的价会静默跳过整个校验、照原样填进价格框。
@@ -357,13 +384,27 @@ if ($Code -ne '' -and $Code.Trim().ToLower() -ne $curCode.Trim().ToLower()) {
     [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     $touched += 'pressed_enter'
     # 开盘时 app 加载慢，固定 sleep 不可靠：轮询等 CONTRACT 真的变
-    $loaded = $false
-    for ($rw = 0; $rw -lt 15; $rw++) {
-        Start-Sleep -Milliseconds 400
-        $t2 = Get-Texts $win
-        $c2 = Read-TextNear $t2 ($panel.Pin.X + 1) ($panel.Pin.Y + 230) 80
-        if ($c2 -and $c2 -ne $contractBefore) { $texts = $t2; $loaded = $true; break }
-    }
+      # 轮询"真的切过去了"。
+      # ⚠️ 不能只比 CONTRACT 的原始字符串：CONTRACT 是「中文名+月份」（PTA2701），
+      # 输入框是代码（TA2701），两者永远不相等；而且 $contractBefore 偶尔会读到输入框的值，
+      # 于是切过去了也报 CODE_SWITCH_TIMEOUT。
+      # 三个判据任满其一就算加载完：① CONTRACT 变了 ② 输入框已是目标 ③ 月份已对上
+      $loaded = $false
+      for ($rw = 0; $rw -lt 15; $rw++) {
+          Start-Sleep -Milliseconds 400
+          $t2 = Get-Texts $win
+          $c2 = Read-TextNear $t2 ($panel.Pin.X + 1) ($panel.Pin.Y + 230) 80
+          $vpNow = $null
+          $inBox = ''
+          if ($ePin.El.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vpNow)) { $inBox = ([string]$vpNow.Current.Value).Trim() }
+          $c2Month = if ($c2 -match '(\\d{3,4})') { $Matches[1] } else { '' }
+          $wantMonth = if ($Code -match '(\\d{3,4})') { $Matches[1] } else { '' }
+          $hit = $false
+          if ($c2 -and $c2 -ne $contractBefore) { $hit = $true }
+          elseif ($inBox -and $inBox -eq $Code -and $c2) { $hit = $true }
+          elseif ($c2Month -and $wantMonth -and $c2Month -eq $wantMonth) { $hit = $true }
+          if ($hit) { $texts = $t2; $loaded = $true; break }
+      }
       if (-not $loaded) {
           # **切合约没完成 = 不许下单**。以前只 WARN 就继续：输入框显示新合约、客户端没加载完，
           # 盘口按新码校验、单子却可能落到旧合约上——而新旧常在白名单里，闸门拦不住。
@@ -793,6 +834,7 @@ if ($Action -eq 'dry') {
     'BASELINE orders={0} trades={1} logLen={2}' -f $ordBefore, $trdBefore, $logBefore.Length
     Focus-App $h | Out-Null
     Start-Sleep -Milliseconds 200
+
     Click-Real $bx $by
     Start-Sleep -Milliseconds 1000
 
