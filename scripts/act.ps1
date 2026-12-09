@@ -325,20 +325,25 @@ Assert-RiskGate -Risk $risk -Action $Action -Code $Code -Lots $Lots -Token $Risk
 #
 # 判据：「自选」页会额外渲染一排 TabItem（自选/自选板块/多品种同列/板块同列/最近浏览），
 # 其中「自选」是选中的。只有自选页才出现这一排。
-$tabCondMain = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)
-$onWatchPage = $false
-foreach ($t in $win.FindAll($TS::Descendants, $tabCondMain)) {
-    try {
-        if ($t.Current.Name -eq '自选') {
-            $r0 = $t.Current.BoundingRectangle
-            $sp0 = $null
-            if ([int]$r0.Width -gt 0 -and [int]$r0.Y -gt 30 -and [int]$r0.Y -lt 70) {
-                if ($t.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sp0) -and $sp0.Current.IsSelected) { $onWatchPage = $true }
+    # ⚠️ 判据必须**只认顶部主菜单的 RadioButton**（实测 Y=3）。
+    # 别用 TabItem —— 「期货」页里面还有一排子页签（自选/自选板块/多品种同列/…，实测 Y=51），
+    # 其中也有一个叫「自选」且选中。用 TabItem + Y 区间(30~70)会抓到它，
+    # 于是主区明明在期货页也报 MAIN_TAB_NOT_FUTURES——假警报，比 bug 更难受。
+    # 实测正确状态：RadioButton '期货' Y=3 sel=True / RadioButton '自选' Y=3 sel=False
+    $rbCondMain = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::RadioButton)
+    $onWatchPage = $false
+    foreach ($t in $win.FindAll($TS::Descendants, $rbCondMain)) {
+        try {
+            if ($t.Current.Name -eq '自选') {
+                $r0 = $t.Current.BoundingRectangle
+                $sp0 = $null
+                if ([int]$r0.Width -gt 0 -and [int]$r0.Y -ge 0 -and [int]$r0.Y -lt 40) {
+                    if ($t.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sp0) -and $sp0.Current.IsSelected) { $onWatchPage = $true }
+                }
             }
-        }
-    } catch { }
-}
-if ($onWatchPage) {
+        } catch { }
+    }
+    if ($onWatchPage) {
     'ERR:MAIN_TAB_NOT_FUTURES 主区在「自选」页，下单面板的点击会被父容器吞掉'
     'ERR 先把主区切到「期货」页（点顶部菜单的「期货」），这一单不发了'
     exit 8
